@@ -146,7 +146,7 @@ private struct WelcomeView: View {
         .padding(.top, 8)
         .frame(width: 560)
         .background(.regularMaterial)
-        .onAppear(perform: model.check)
+        .onAppear { model.check() }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -189,7 +189,9 @@ private struct WelcomeView: View {
 
     private var footer: some View {
         HStack {
-            Toggle("Open Hop at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
+            // A closure, not `set: model.setLaunchAtLogin`: Swift 6.3 (CI's Xcode 26.6)
+            // crashes generating the thunk for a main-actor method passed as a setter.
+            Toggle("Open Hop at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                 .toggleStyle(.checkbox)
             Spacer()
             Button("Settings\u{2026}", action: model.openSettings)
