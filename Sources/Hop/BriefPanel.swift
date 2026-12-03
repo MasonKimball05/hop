@@ -64,7 +64,7 @@ private struct BriefView: View {
                 Spacer()
                 Button("Open in Daybook", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.open(Daybook.showLink(nil)) }
                     .labelStyle(.titleAndIcon)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.hoverGlass)
                     .font(.system(size: 12))
             }
             .padding(.horizontal, 12)

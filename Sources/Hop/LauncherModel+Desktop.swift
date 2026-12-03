@@ -66,7 +66,7 @@ extension LauncherModel {
                 } catch let error as ServiceError {
                     problem = error.localizedDescription
                 } catch {
-                    problem = "Can\u{2019}t reach the library. The desktop may be off or asleep."
+                    problem = "Can\u{2019}t reach the library at \(base.host ?? "its address"). Is that computer on and awake?"
                 }
             }
             guard !Task.isCancelled, library.query == text else { return }
@@ -172,7 +172,7 @@ extension LauncherModel {
                 async let matches = jobTracker.matches()
                 (jobs.followUps, jobs.matches) = try await (followUps, matches)
             } catch {
-                jobs.problem = "Can\u{2019}t reach Job Tracker. The desktop may be off or asleep."
+                jobs.problem = "Can\u{2019}t reach Job Tracker at \(jobTracker.base.host ?? "its address"). Is that computer on and awake?"
             }
             if mode == .jobs { refreshKeepingSelection() }
         }

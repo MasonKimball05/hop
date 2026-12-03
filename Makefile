@@ -25,7 +25,7 @@ DEVELOPER_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | a
 # API key (NOTARY_KEY=path/to/key.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…), as CI does.
 NOTARY_AUTH = $(if $(NOTARY_PROFILE),--keychain-profile "$(NOTARY_PROFILE)",--key "$(NOTARY_KEY)" --key-id "$(NOTARY_KEY_ID)" --issuer "$(NOTARY_ISSUER)")
 
-.PHONY: test app dist notarized install run clean
+.PHONY: test app dist notarized install dev run clean
 
 test:
 	swift test --scratch-path $(BUILD)
@@ -68,6 +68,32 @@ install: app
 	mkdir -p $(HOME)/Applications
 	ditto $(APP) $(HOME)/Applications/Hop.app
 	open $(HOME)/Applications/Hop.app
+
+# Hop Dev: this checkout as its own app (~/Applications/HopDev.app), to try changes
+# before they ship. Its own bundle identifier, so its settings and permissions are
+# separate from Hop's (it starts from a copy of Hop's settings the first time), and the
+# updater leaves it alone. It shares Hop's files in Application Support. Hop and Hop
+# Dev both want the same shortcuts, so this quits Hop; `make install` swaps back.
+DEV_ID  := com.masonkimball.Hop.dev
+DEV     := $(CACHE)/HopDev.app
+VERSION := $(shell plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+COMMIT  := $(shell git rev-parse --short HEAD)$(shell git diff --quiet HEAD -- || echo +)
+dev: app
+	rm -rf $(DEV)
+	ditto $(APP) $(DEV)
+	plutil -replace CFBundleIdentifier -string $(DEV_ID) $(DEV)/Contents/Info.plist
+	plutil -replace CFBundleName -string "Hop Dev" $(DEV)/Contents/Info.plist
+	plutil -replace CFBundleDisplayName -string "Hop Dev" $(DEV)/Contents/Info.plist
+	plutil -replace CFBundleShortVersionString -string "$(VERSION)-dev" $(DEV)/Contents/Info.plist
+	plutil -replace CFBundleVersion -string "$(COMMIT)" $(DEV)/Contents/Info.plist
+	@# hop:// links stay with Hop.
+	plutil -remove CFBundleURLTypes $(DEV)/Contents/Info.plist
+	codesign --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(DEV)
+	@defaults read $(DEV_ID) >/dev/null 2>&1 || { defaults export com.masonkimball.Hop - | defaults import $(DEV_ID) - && echo "Hop Dev starts with a copy of Hop's settings."; }
+	-pkill -x Hop
+	rm -rf $(HOME)/Applications/HopDev.app
+	ditto $(DEV) $(HOME)/Applications/HopDev.app
+	open $(HOME)/Applications/HopDev.app
 
 # Runs the built app without installing it.
 run: app

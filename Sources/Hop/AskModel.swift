@@ -503,7 +503,7 @@ final class AskModel {
             defer { if self.chat == chat { isRunning = false; oneOff = nil; save() } }
             // A page's text, when there's one to use: asked for, or Eclipse in front.
             var text: (url: String, title: String, text: String)?
-            if attached == nil, page != nil || EclipseControl.isFrontmost {
+            if attached == nil, page != nil || (Integrations.isOn(.eclipse) && EclipseControl.isFrontmost) {
                 var target = page
                 if target == nil, let tab = await EclipseControl.currentTab() { target = (tab.url, tab.title) }
                 if let target, let found = await EclipseControl.pageText(target.url) { text = (target.url, found.title, found.text) }

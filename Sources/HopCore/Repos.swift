@@ -1,6 +1,6 @@
 import Foundation
 
-/// A git repository in my projects folder.
+/// A git repository in the projects folder.
 public struct Repo: Hashable, Sendable {
     public let name: String
     public let url: URL
@@ -33,10 +33,33 @@ public struct RepoStatus: Hashable, Sendable {
 }
 
 public enum Repos {
-    public static let defaultFolder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "projects/GitHub")
+    /// Where people usually keep their projects, most specific first.
+    public static let usualFolders = ["projects/GitHub", "Developer", "Projects", "projects", "GitHub",
+                                      "Documents/GitHub", "Documents/Projects", "code", "src", "repos"]
+
+    /// The first of the usual folders with a git repo in it (else ~/Developer), found
+    /// once per launch.
+    public static let detectedFolder = detectFolder(in: FileManager.default.homeDirectoryForCurrentUser)
+
+    public static func detectFolder(in home: URL) -> URL {
+        usualFolders.map { home.appending(path: $0) }.first { !scan($0).isEmpty } ?? home.appending(path: "Developer")
+    }
+
+    /// The projects folder: the one chosen in Settings, else the detected one.
+    public static var folder: URL {
+        let chosen = UserDefaults.standard.string(forKey: "reposFolder") ?? ""
+        return chosen.isEmpty ? detectedFolder : URL(filePath: chosen)
+    }
+
+    /// The folder as people write it, "~/Developer".
+    public static var folderName: String {
+        let path = folder.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
 
     /// Folders directly inside `folder` that contain a .git entry.
-    public static func scan(_ folder: URL = defaultFolder) -> [Repo] {
+    public static func scan(_ folder: URL = Repos.folder) -> [Repo] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names
             .filter { !$0.hasPrefix(".") }
@@ -110,5 +133,12 @@ public enum Repos {
             return .intellij
         }
         return .vscode
+    }
+
+    /// The IDE that fits the files, else the first installed of VS Code and the rest;
+    /// the one that fits when none of them is installed.
+    public static func preferredIDE(forFilesAt names: Set<String>, installed: (IDE) -> Bool) -> IDE {
+        let fits = preferredIDE(forFilesAt: names)
+        return ([fits, .vscode] + IDE.allCases).first(where: installed) ?? fits
     }
 }

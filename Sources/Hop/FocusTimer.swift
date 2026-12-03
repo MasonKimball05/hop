@@ -2,7 +2,7 @@ import AppKit
 import HopCore
 
 /// The study timer. Counts down in the menu bar; when it ends (or you end it early) the
-/// time goes to Daybook's time log, and a chime and a note say so. It's saved, so a
+/// time goes to Daybook's time log (with Daybook installed), and a chime and a note say so. It's saved, so a
 /// session carries on if Hop restarts, and one that ran out while Hop was off still
 /// gets logged.
 @MainActor
@@ -51,12 +51,17 @@ final class FocusTimer {
         Toast.show("Focus\(label.map { " on \($0)" } ?? ""): \(Focus.length(minutes))\(place)", symbol: "timer")
     }
 
-    /// Ends now (or at `end`) and logs the time spent to Daybook.
+    /// Ends now (or at `end`) and logs the time spent to Daybook, when it's here.
     func finish(at end: Date = .now, quietly: Bool = false) {
         guard let session else { return }
         stop()
         let spent = end.timeIntervalSince(session.start)
         let what = session.label.map { " on \($0)" } ?? ""
+        let minutes = Int((spent / 60).rounded())
+        guard Integrations.isOn(.daybook) else {
+            if !quietly { NSSound(named: "Glass")?.play() }
+            return Toast.show("Focus done\(what): \(Focus.length(minutes))", symbol: "checkmark.circle.fill")
+        }
         guard spent >= Focus.minimumLogged else {
             if !quietly { Toast.show("Focus ended; under 5 minutes, so not logged", symbol: "timer") }
             return
@@ -68,7 +73,6 @@ final class FocusTimer {
             guard error != nil else { return }
             Task { @MainActor in Toast.show("Couldn\u{2019}t reach Daybook to log the focus time", symbol: "exclamationmark.triangle.fill") }
         }
-        let minutes = Int((spent / 60).rounded())
         if !quietly { NSSound(named: "Glass")?.play() }
         Toast.show("Focus done\(what): \(Focus.length(minutes)), logged to Daybook", symbol: "checkmark.circle.fill")
     }

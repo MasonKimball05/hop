@@ -151,7 +151,7 @@ public struct JobTrackerClient: Sendable {
         public let followUpOn: String?
     }
 
-    public static let defaultBase = URL(string: "http://arkans-pc1:5206")!
+    public static let defaultBase = URL(string: "http://localhost:5206")!
 
     public let base: URL
     private let session: URLSession
@@ -168,7 +168,7 @@ public struct JobTrackerClient: Sendable {
         try await get("api/hop/applications", query: [URLQueryItem(name: "q", value: query)])
     }
 
-    /// The page for one application, e.g. http://arkans-pc1:5206/applications/12.
+    /// The page for one application, e.g. http://localhost:5206/applications/12.
     public func page(for applicationID: Int) -> URL { base.appending(path: "applications/\(applicationID)") }
 
     /// The new-job form, with the posting link filled in when one is given.
@@ -215,7 +215,7 @@ public struct ShelfSearchClient: Sendable {
         }
     }
 
-    public static let defaultBase = URL(string: "http://arkans-pc1:8095")!
+    public static let defaultBase = URL(string: "http://localhost:8095")!
 
     public let base: URL
     let token: String

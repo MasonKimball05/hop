@@ -1,27 +1,67 @@
 import AppKit
+import HopCore
 import SwiftUI
 
 struct LauncherView: View {
     @Bindable var model: LauncherModel
     @FocusState private var fieldFocused: Bool
+    @State private var hoveredAction: Int?
+    /// Hover shows only once the mouse has really moved since the panel opened or the
+    /// keyboard was last used. The panel opens wherever the pointer happens to rest, and
+    /// rows slide under a pointer that's standing still as you type or arrow down; a
+    /// row lit up then would look picked when it isn't.
+    @State private var pointerMoved = false
+    @State private var pointerStart: CGPoint?
+
+    private func resetPointer() {
+        pointerMoved = false
+        pointerStart = nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             searchBar
-            Divider()
+            separator
             results
                 .overlay(alignment: .bottomTrailing) {
                     if model.actionsShown { actionList.padding(10) }
                 }
-            Divider()
+            separator
             footer
         }
         .frame(width: LauncherPanel.size.width, height: LauncherPanel.size.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12)))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(Self.shape)
+        // The panel itself is a pane of Liquid Glass, like Spotlight's.
+        .glassEffect(.regular, in: Self.shape)
+        // In screen coordinates, which change only when the mouse moves (not when rows
+        // scroll or change under it).
+        .onContinuousHover(coordinateSpace: .global) { phase in
+            guard case .active(let point) = phase, !pointerMoved else { return }
+            if let start = pointerStart {
+                pointerMoved = hypot(point.x - start.x, point.y - start.y) > 3
+            } else {
+                pointerStart = point
+            }
+        }
         .onAppear { fieldFocused = true }
-        .onChange(of: model.openCount) { fieldFocused = true }
+        .onChange(of: model.openCount) {
+            fieldFocused = true
+            resetPointer()
+        }
+        .onChange(of: model.query) { resetPointer() }
+        .onChange(of: model.selection) { resetPointer() }
+        .onChange(of: model.actionSelection) { resetPointer() }
+        .onChange(of: model.actionsShown) { hoveredAction = nil }
+    }
+
+    private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+
+    /// A hairline inset from the panel's edges, softer than a full-width divider.
+    private var separator: some View {
+        Rectangle()
+            .fill(.primary.opacity(0.08))
+            .frame(height: 1)
+            .padding(.horizontal, 16)
     }
 
     // MARK: Search bar
@@ -30,14 +70,19 @@ struct LauncherView: View {
         HStack(spacing: 10) {
             if let title = model.mode.title {
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(0.15), in: .capsule)
             } else {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
+                // The field's icon says what Return will do with what's typed.
+                let asking = model.question(in: model.query.trimmingCharacters(in: .whitespaces)) != nil
+                Image(systemName: asking ? "sparkles" : "magnifyingglass")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(asking ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 24)
             }
             TextField(model.placeholder, text: $model.query)
                 .textFieldStyle(.plain)
@@ -63,8 +108,8 @@ struct LauncherView: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .padding(.horizontal, 18)
-        .frame(height: 58)
+        .padding(.horizontal, 20)
+        .frame(height: 62)
     }
 
     // MARK: Results
@@ -72,11 +117,13 @@ struct LauncherView: View {
     private var results: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 2) {
+                // A plain stack, not a lazy one: rows with and without a subtitle differ in
+                // height, and a lazy stack's guess at its length was corrected with a
+                // jump at the ends. The lists are short enough to lay out in full.
+                VStack(spacing: 2) {
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                        RowView(row: row, selected: index == model.selection, icon: icon(for: row))
+                        RowView(row: row, selected: index == model.selection, hoverShown: pointerMoved, icon: icon(for: row))
                             .id(row.id)
-                            .contentShape(Rectangle())
                             .onTapGesture {
                                 model.selection = index
                                 model.performSelected()
@@ -126,23 +173,27 @@ struct LauncherView: View {
                 .font(.system(size: 13))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(index == model.actionSelection ? Color.accentColor.opacity(0.22) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .rowHighlight(selected: index == model.actionSelection, hovered: pointerMoved && hoveredAction == index, cornerRadius: 6)
                 .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside { hoveredAction = index } else if hoveredAction == index { hoveredAction = nil }
+                }
                 .onTapGesture { model.performAction(at: index) }
             }
         }
         .padding(6)
         .frame(width: 290)
-        .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.15)))
-        .shadow(radius: 12, y: 4)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
     }
 
     // MARK: Footer
 
     private var footer: some View {
         HStack(spacing: 14) {
+            Image(systemName: "hare.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.orange.gradient)
             Text(model.message ?? hint)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -160,21 +211,26 @@ struct LauncherView: View {
             Key(text: model.mode == .search ? "Close" : "Back", key: "esc")
         }
         .font(.system(size: 12))
-        .padding(.horizontal, 14)
-        .frame(height: 36)
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+    }
+
+    /// The server a setting points at, for the footer.
+    private static func host(_ key: String) -> String {
+        UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:))?.host ?? "its server"
     }
 
     private var hint: String {
         switch model.mode {
-        case .search: "Try \u{201C}f syllabus\u{201D}, \u{201C}5 km in mi\u{201D}, \u{201C}ask how do I export this\u{201D} or \u{201C}repo hop\u{201D}"
+        case .search: "Try \u{201C}f syllabus\u{201D}, \u{201C}5 km in mi\u{201D}, \u{201C}ask how do I export this\u{201D} or \u{201C}g swift actors\u{201D}"
         case .clipboard: "Kept in memory only, never saved to disk"
         case .snippets: "{date}, {time} and {clipboard} fill in when pasted"
-        case .homebase, .homebaseApp: "Talking to homebase on the desktop"
+        case .homebase, .homebaseApp: "Talking to homebase at \(Self.host("homebaseURL"))"
         case .checkup: "Checked by the public site checkup"
-        case .repos, .repo: "Projects in ~/projects/GitHub"
+        case .repos, .repo: "Git projects in \(Repos.folderName)"
         case .ports, .port: "TCP ports with a process listening"
         case .library: "Plays in Media Player, resuming where any Mac left off"
-        case .jobs: "From Job Tracker on the desktop"
+        case .jobs: "From Job Tracker at \(Self.host("jobTrackerURL"))"
         case .daybook: "From Daybook; Return on a task checks it off"
         }
     }
@@ -183,7 +239,12 @@ struct LauncherView: View {
 private struct RowView: View {
     let row: LauncherModel.Row
     let selected: Bool
+    /// Whether hover shows at all (only once the pointer has really moved).
+    let hoverShown: Bool
     let icon: NSImage?
+    /// Each row tracks its own hover, so the pointer crossing rows (as they scroll
+    /// under it) redraws those two rows, not the whole list.
+    @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -191,7 +252,7 @@ private struct RowView: View {
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
-                    .font(.system(size: 14))
+                    .font(.system(size: 14, weight: selected ? .medium : .regular))
                     .lineLimit(1)
                 if let subtitle = row.subtitle {
                     Text(subtitle)
@@ -203,13 +264,18 @@ private struct RowView: View {
             Spacer(minLength: 8)
             if let accessory = row.accessory {
                 Text(accessory)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.primary.opacity(0.06), in: .capsule)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(selected ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .rowHighlight(selected: selected, hovered: hoverShown && hovered)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 
     @ViewBuilder private var iconView: some View {
@@ -217,9 +283,8 @@ private struct RowView: View {
         case .app, .image:
             if let icon { Image(nsImage: icon).resizable().interpolation(.high) }
         case .symbol(let name, let color):
-            Image(systemName: name)
-                .font(.system(size: 17))
-                .foregroundStyle(color.map { Color(nsColor: $0) } ?? .secondary)
+            // A tile like an app icon's, so commands sit as clearly as apps beside them.
+            IconTile(symbol: name, color: color.map { Color(nsColor: $0) } ?? Color(white: 0.48), size: 28)
         }
     }
 }
@@ -233,10 +298,12 @@ private struct Key: View {
         HStack(spacing: 5) {
             Text(text).foregroundStyle(.secondary)
             Text(key)
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
         }
     }
 }
+

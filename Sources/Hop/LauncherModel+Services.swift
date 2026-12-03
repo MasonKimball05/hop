@@ -35,14 +35,14 @@ extension LauncherModel {
     // MARK: Homebase
 
     private var homebase: HomebaseClient {
-        let fallback = URL(string: "http://arkans-pc1:8090")!
+        let fallback = URL(string: "http://localhost:8090")!
         let raw = UserDefaults.standard.string(forKey: "homebaseURL")
         return HomebaseClient(base: raw.flatMap(URL.init(string:)) ?? fallback)
     }
 
     func homebaseRows() -> [Row] {
         if homebaseApps.isEmpty {
-            let text = isLoading ? "Asking the desktop\u{2026}" : (message ?? "homebase has no apps")
+            let text = isLoading ? "Asking homebase\u{2026}" : (message ?? "homebase has no apps")
             return [Row(id: "hb-status", title: text, icon: .symbol("server.rack"))]
         }
         let apps = query.isEmpty ? homebaseApps
@@ -82,7 +82,7 @@ extension LauncherModel {
                 message = nil
             } catch {
                 homebaseApps = []
-                message = "Can\u{2019}t reach homebase. The desktop may be off or asleep."
+                message = "Can\u{2019}t reach homebase at \(homebase.base.host ?? "its address"). Is that computer on and awake?"
             }
         }
     }

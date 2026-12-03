@@ -5,7 +5,7 @@ import SwiftUI
 import UserNotifications
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let model = LauncherModel()
     private var panel: LauncherPanel!
     private var statusItem: NSStatusItem!
@@ -17,12 +17,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
     private let settings = SettingsModel()
     private var settingsWindow: NSWindow?
+    private var welcomeWindow: WelcomeWindow?
+    private let welcome = WelcomeModel()
     private let errorWatcher = ErrorWatcher()
     private let focus = FocusTimer()
     private let eclipseWatcher = EclipseWatcher()
     /// The Eclipse updates at the top of the menu (with their heading and a separator).
     private var eclipseItems: [NSMenuItem] = []
     private var focusItems: [NSMenuItem] = []
+    /// Menu items that need Daybook, hidden without it.
+    private var daybookItems: [NSMenuItem] = []
     private var errorItem: NSMenuItem!
     private var errorToggle: NSMenuItem!
     private var spottedError: ErrorWatcher.Found?
@@ -53,6 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.explainError = { [weak self] in self?.explainError() }
 
         model.openSettings = { [weak self] in self?.openSettings() }
+        model.showWelcome = { [weak self] in self?.showWelcome() }
+        welcome.openSettings = { [weak self] in self?.openSettings() }
+        welcome.close = { [weak self] in self?.welcomeWindow?.close() }
+        welcome.openLauncher = { [weak self] query in
+            self?.welcomeWindow?.close()
+            self?.showPanel()
+            self?.model.query = query
+        }
         model.askAboutFile = { [weak self] url in
             self?.showAsk()
             self?.ask.attach(file: url)
@@ -109,6 +121,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showAlert("Some shortcuts are already in use",
                       "Another app has claimed: \(names). Pick different keys in Hop\u{2019}s Settings; everything also works from the menu bar icon.")
         }
+        if !UserDefaults.standard.bool(forKey: WelcomeWindow.shownKey) { showWelcome() }
+
+        // An automatic update waits until no window of Hop's is open and Claude isn't
+        // answering, so a relaunch never cuts anything off.
+        Updater.shared.isBusy = { [weak self] in
+            NSApp.windows.contains { $0.isVisible && $0.canBecomeKey } || self?.ask.isRunning == true
+        }
+        Updater.shared.start()
+    }
+
+    /// Opening Hop again (from Finder, Spotlight or Launchpad) while it's running shows
+    /// the launcher: Hop has no Dock icon or window, and its menu bar icon can be hidden
+    /// behind the notch, so otherwise nothing would seem to happen.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !panel.isVisible { showPanel() }
+        return false
     }
 
     // MARK: Shortcuts
@@ -157,6 +185,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: Settings
+
+    /// The welcome window: on Hop's first launch, then from the menu bar or the launcher.
+    @objc private func checkForUpdates() {
+        Task { await Updater.shared.check(userInitiated: true) }
+    }
+
+    @objc private func showWelcome() {
+        UserDefaults.standard.set(true, forKey: WelcomeWindow.shownKey)
+        if welcomeWindow == nil { welcomeWindow = WelcomeWindow(model: welcome) }
+        hidePanel()
+        NSApp.activate()
+        welcomeWindow?.makeKeyAndOrderFront(nil)
+    }
 
     @objc private func openSettings() {
         if settingsWindow == nil {
@@ -384,12 +425,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .focus(let minutes, let label):
                 startFocus(minutes: minutes, label: label)
             case .deadlines(let page, let title):
+                guard Integrations.isOn(.daybook) else { needsDaybook(); continue }
                 showAsk()
                 ask.findDeadlines(page: page.map { ($0, title) })
             case .brief:
+                guard Integrations.isOn(.daybook) else { needsDaybook(); continue }
                 showBrief()
             }
         }
+    }
+
+    private func needsDaybook() {
+        Toast.show("That link needs Daybook, which isn\u{2019}t on this Mac", symbol: "calendar.badge.exclamationmark")
     }
 
     // MARK: Eclipse updates
@@ -433,7 +480,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hare = NSImage(systemSymbolName: spottedError == nil && !news ? "hare" : "hare.fill", accessibilityDescription: "Hop")!
         let mark: StatusMark? = ask.hasUnseenReply ? .dot : ask.isWatching ? .ring : nil
         button.image = mark.map { Self.marked(hare, $0) } ?? hare
-        button.contentTintColor = spottedError != nil ? .systemOrange : news ? .systemBlue : nil
+        // Hop Dev's hare is purple, to tell it from Hop at a glance.
+        button.contentTintColor = spottedError != nil ? .systemOrange : news ? .systemBlue : Build.isDev ? .systemPurple : nil
         answerItem.isHidden = !ask.hasUnseenReply
         watchItem.state = ask.isWatching ? .on : .off
     }
@@ -498,7 +546,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "hare", accessibilityDescription: "Hop")
+        if Build.isDev { statusItem.button?.contentTintColor = .systemPurple }
         let menu = NSMenu()
+        if Build.isDev {
+            menu.addItem(withTitle: Build.description, action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(.separator())
+        }
         errorItem = menu.addItem(withTitle: "Explain Error", action: #selector(explainErrorFromMenu), keyEquivalent: "")
         errorItem.image = NSImage(systemSymbolName: "exclamationmark.bubble.fill", accessibilityDescription: nil)
         errorItem.isHidden = true
@@ -519,8 +572,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcutItems[.askArea] = menu.addItem(withTitle: "Ask About Area\u{2026}", action: #selector(askAboutAreaFromMenu), keyEquivalent: "")
         shortcutItems[.copyText] = menu.addItem(withTitle: "Copy Text from Screen\u{2026}", action: #selector(copyTextFromMenu), keyEquivalent: "")
         watchItem = menu.addItem(withTitle: "Watch Screen Quietly", action: #selector(toggleQuietWatching), keyEquivalent: "")
-        menu.addItem(withTitle: "Today\u{2019}s Brief", action: #selector(showBriefFromMenu), keyEquivalent: "")
-        menu.addItem(withTitle: "Due Dates to Daybook", action: #selector(findDeadlinesFromMenu), keyEquivalent: "")
+        daybookItems = [
+            menu.addItem(withTitle: "Today\u{2019}s Brief", action: #selector(showBriefFromMenu), keyEquivalent: ""),
+            menu.addItem(withTitle: "Due Dates to Daybook", action: #selector(findDeadlinesFromMenu), keyEquivalent: ""),
+        ]
         menu.addItem(withTitle: "Clipboard History", action: #selector(openClipboard), keyEquivalent: "")
         menu.addItem(withTitle: "Clear Clipboard History", action: #selector(clearClipboard), keyEquivalent: "")
         menu.addItem(.separator())
@@ -528,11 +583,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         errorToggle.state = errorWatcher.isOn ? .on : .off
         let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLaunchAtLogin(_:)), keyEquivalent: "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(withTitle: "Welcome to Hop\u{2026}", action: #selector(showWelcome), keyEquivalent: "")
+        menu.addItem(withTitle: "Check for Updates\u{2026}", action: #selector(checkForUpdates), keyEquivalent: "")
         menu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Hop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
+        menu.delegate = self
         statusItem.menu = menu
+    }
+
+    /// Shows only what the integrations on this Mac can do, checked as the menu opens.
+    func menuWillOpen(_ menu: NSMenu) {
+        Integrations.refresh()
+        let daybook = Integrations.isOn(.daybook)
+        daybookItems.forEach { $0.isHidden = !daybook }
+        focusItems[1].title = daybook ? "End Focus and Log It" : "End Focus"
     }
 
     @objc private func openFromMenu() { showPanel() }
