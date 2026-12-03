@@ -1,0 +1,17 @@
+{
+  "name": "Emoji",
+  "description": "Find an emoji by name and paste it where you're typing",
+  "author": "Hop",
+  "version": "1.0",
+  "commands": [
+    {
+      "name": "Search Emoji",
+      "subtitle": "Paste or copy an emoji",
+      "symbol": "face.smiling.inverse",
+      "color": "yellow",
+      "keyword": "emoji",
+      "run": "emoji.sh",
+      "output": "list"
+    }
+  ]
+}

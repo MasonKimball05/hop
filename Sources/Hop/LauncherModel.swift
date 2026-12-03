@@ -22,6 +22,8 @@ final class LauncherModel {
         case library
         case jobs
         case daybook
+        /// An extension command's list, with the argument it ran with.
+        case extensionList(ExtensionCommand, String?)
 
         var title: String? {
             switch self {
@@ -38,6 +40,7 @@ final class LauncherModel {
             case .library: "Library"
             case .jobs: "Jobs"
             case .daybook: "Daybook"
+            case .extensionList(let command, _): command.spec.name
             }
         }
 
@@ -93,6 +96,7 @@ final class LauncherModel {
             refresh()
             searchFilesIfAsked()
             searchPagesIfAsked()
+            rerunExtensionIfFiltering()
         }
     }
     private(set) var rows: [Row] = []
@@ -149,6 +153,8 @@ final class LauncherModel {
     var fileHits: [FileSearch.Hit] = []
     var eclipse: Eclipse.Session?
     @ObservationIgnored var eclipseSaved: Date?
+    var extensionList = ExtensionListState()
+    @ObservationIgnored var extensionTask: Task<Void, Never>?
     var pageHits: [Eclipse.PageHit] = []
     var pageQuery: String?
     var pageSearching = false
@@ -181,6 +187,7 @@ final class LauncherModel {
         case .library: "Search the media library\u{2026}"
         case .jobs: "Search your applications\u{2026}"
         case .daybook: "Filter today, or type \u{201C}task \u{2026}\u{201D} in the main search\u{2026}"
+        case .extensionList(let command, _): extensionPlaceholder(command)
         }
     }
 
@@ -188,11 +195,13 @@ final class LauncherModel {
 
     func didOpen() {
         openCount += 1
+        stopExtensionRun()
         message = nil
         mode = .search
         query = ""
         loadQuicklinks()
         Integrations.refresh()
+        ExtensionStore.reload()
         if Integrations.isOn(.eclipse) { loadEclipse() } else { eclipse = nil; eclipseSaved = nil }
         refresh()
         // Pick up newly installed apps without slowing down the open itself.
@@ -221,6 +230,7 @@ final class LauncherModel {
     }
 
     func enter(_ newMode: Mode) {
+        if case .extensionList = newMode {} else { stopExtensionRun() }
         mode = newMode
         message = nil
         query = ""
@@ -280,6 +290,7 @@ final class LauncherModel {
         case .library: libraryRows(for: query.trimmingCharacters(in: .whitespaces))
         case .jobs: jobRows()
         case .daybook: daybookRows()
+        case .extensionList(let command, _): extensionListRows(command)
         }
     }
 
@@ -351,6 +362,7 @@ final class LauncherModel {
         case system(SystemCommand)
         case link(Quicklink)
         case snippet(Snippet)
+        case extensionCommand(ExtensionCommand)
 
         var name: String {
             switch self {
@@ -359,6 +371,7 @@ final class LauncherModel {
             case .system(let command): command.name
             case .link(let link): link.name
             case .snippet(let snippet): snippet.name
+            case .extensionCommand(let command): command.spec.name
             }
         }
 
@@ -369,6 +382,7 @@ final class LauncherModel {
             case .system(let command): "sys:" + command.name
             case .link(let link): "link:" + link.name
             case .snippet(let snippet): "snip:" + snippet.id.uuidString
+            case .extensionCommand(let command): "ext:" + command.id
             }
         }
     }
@@ -419,6 +433,7 @@ final class LauncherModel {
             out.append(Row(id: "ports", title: port == 0 ? "Show Listening Ports" : "Show What's on Port \(port)", icon: .symbol("network"),
                            actionName: "Show") { [unowned self] in enter(.ports(port)) })
         }
+        if let row = extensionArgumentRow(for: text) { out.append(row) }
         out += fileRows()
         let eclipseRows = eclipseRows(for: text)
         out += eclipseRows.leading
@@ -441,11 +456,13 @@ final class LauncherModel {
 
         let empty = text.isEmpty
         var candidates = apps.map(Candidate.app)
+        let extensionCommands = ExtensionStore.commands
         candidates += commands.map(Candidate.command) + SystemCommand.all.map(Candidate.system)
+        candidates += extensionCommands.map(Candidate.extensionCommand)
         if !empty { candidates += quicklinks.map(Candidate.link) + snippets.map(Candidate.snippet) }
         let ranked: [Candidate] = empty
             // Nothing typed yet: lead with the commands, then the most used apps.
-            ? commands.map(Candidate.command) + Ranking.rank(apps.map(Candidate.app), query: "", name: \.name, key: \.key, usage: usage, limit: 40)
+            ? commands.map(Candidate.command) + extensionCommands.map(Candidate.extensionCommand) + Ranking.rank(apps.map(Candidate.app), query: "", name: \.name, key: \.key, usage: usage, limit: 40)
             : Ranking.rank(candidates, query: text, name: \.name, key: \.key, usage: usage, limit: 40)
         out += ranked.map(row(for:))
         out += eclipseRows.trailing
@@ -484,12 +501,14 @@ final class LauncherModel {
         case .snippet(let snippet):
             return Row(id: candidate.key, title: snippet.name, subtitle: snippet.text, icon: .symbol("text.quote"), accessory: "Snippet",
                        actionName: "Paste", action: { [unowned self] in pasteSnippet(snippet) }, actions: textActions(snippet.text))
+        case .extensionCommand(let command):
+            return extensionCommandRow(command, id: candidate.key)
         }
     }
 
     /// Rows whose use should count toward ranking.
     func usageKey(_ row: Row) -> String? {
-        let prefixes = ["app:", "cmd:", "sys:", "link:", "snip:", "repo:"]
+        let prefixes = ["app:", "cmd:", "sys:", "link:", "snip:", "repo:", "ext:"]
         return prefixes.contains { row.id.hasPrefix($0) } ? row.id : nil
     }
 

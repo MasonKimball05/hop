@@ -1,0 +1,165 @@
+import Foundation
+import Testing
+@testable import Hop
+@testable import HopCore
+
+@MainActor
+@Suite(.serialized) struct ExtensionLauncherTests {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "hop-ext-launcher-\(UUID().uuidString)")
+
+    /// A folder extension with a toast command that takes text and a list command.
+    func install() throws -> HopExtension {
+        let ext = folder.appending(path: "Tester")
+        try FileManager.default.createDirectory(at: ext, withIntermediateDirectories: true)
+        try """
+        {"name": "Tester", "commands": [
+          {"name": "Shout", "keyword": "sh!", "run": "shout.sh", "argument": {"placeholder": "words"}},
+          {"name": "Fruit List", "run": "fruit.sh", "output": "list"}]}
+        """.write(to: ext.appending(path: "extension.json"), atomically: true, encoding: .utf8)
+        try "#!/bin/sh\necho \"$1\" | tr a-z A-Z\n".write(to: ext.appending(path: "shout.sh"), atomically: true, encoding: .utf8)
+        try """
+        #!/bin/sh
+        echo '{"items": [{"title": "Apple", "actions": [{"copy": "apple"}]}, {"title": "Banana"}, {"title": "Cherry"}]}'
+        """.write(to: ext.appending(path: "fruit.sh"), atomically: true, encoding: .utf8)
+        for script in ["shout.sh", "fruit.sh"] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ext.appending(path: script).path)
+        }
+        ExtensionStore.folder = folder
+        ExtensionStore.reload()
+        return try #require(ExtensionStore.ext(id: "Tester"))
+    }
+
+    func cleanUp() {
+        ExtensionStore.turnOff(id: "Tester")
+        ExtensionStore.folder = Extensions.folder
+        ExtensionStore.reload()
+        try? FileManager.default.removeItem(at: folder)
+        Self.removeData("Tester")
+    }
+
+    /// The data folder the runner makes for each extension it runs.
+    nonisolated static func removeData(_ id: String) {
+        try? FileManager.default.removeItem(at: Extensions.dataFolder(for: id))
+        let root = Extensions.dataFolder(for: id).deletingLastPathComponent()
+        if (try? FileManager.default.contentsOfDirectory(atPath: root.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    func titles(_ model: LauncherModel, typing text: String) -> [String] {
+        model.query = text
+        model.refresh()
+        return model.rows.map(\.title)
+    }
+
+    @Test func offUntilTurnedOnAndOffAgainWhenChanged() throws {
+        let ext = try install()
+        defer { cleanUp() }
+        let model = LauncherModel()
+        #expect(ExtensionStore.status(ext) == .off)
+        #expect(!titles(model, typing: "fruit list").contains("Fruit List"))
+
+        ExtensionStore.setOn(true, ext)
+        #expect(ExtensionStore.status(ext) == .on)
+        #expect(titles(model, typing: "fruit list").contains("Fruit List"))
+        #expect(titles(model, typing: "sh! hello").first == "Shout: hello")
+
+        try "#!/bin/sh\necho changed\n".write(to: folder.appending(path: "Tester/shout.sh"), atomically: true, encoding: .utf8)
+        ExtensionStore.reload()
+        let changed = try #require(ExtensionStore.ext(id: "Tester"))
+        #expect(ExtensionStore.status(changed) == .changed)
+        #expect(!titles(model, typing: "fruit list").contains("Fruit List"))
+    }
+
+    @Test func listCommandShowsAndFiltersItems() async throws {
+        let ext = try install()
+        defer { cleanUp() }
+        ExtensionStore.setOn(true, ext)
+        let model = LauncherModel()
+        let command = try #require(ExtensionStore.commands.first { $0.spec.name == "Fruit List" })
+        model.runExtension(command, argument: nil)
+        for _ in 0..<100 where model.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(model.mode.title == "Fruit List")
+        #expect(model.rows.map(\.title) == ["Apple", "Banana", "Cherry"])
+        #expect(model.rows.first?.actionName == "Copy")
+        model.query = "ban"
+        #expect(model.rows.first?.title == "Banana")
+    }
+
+    @Test func runnerStopsSlowScripts() async throws {
+        let script = folder.appending(path: "slow.sh")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder); Self.removeData("slow") }
+        try "#!/bin/sh\nsleep 30\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let command = ExtensionCommand(extensionID: "slow", extensionName: "Slow", folder: folder, script: script,
+                                       spec: .init(name: "Slow", run: "slow.sh", timeout: 1))
+        let started = Date.now
+        let result = await ExtensionRunner.run(command, argument: nil)
+        #expect(result.timedOut)
+        #expect(result.failure == "It took too long and was stopped")
+        #expect(Date.now.timeIntervalSince(started) < 5)
+    }
+
+    @Test func runnerPassesArgumentAndReportsErrors() async throws {
+        let script = folder.appending(path: "echo.sh")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder); Self.removeData("echo") }
+        try "#!/bin/sh\n[ \"$1\" = fail ] && { echo 'No such thing' >&2; exit 2; }\necho \"$1|$HOP_ARGUMENT|$(basename \"$PWD\")\"\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let command = ExtensionCommand(extensionID: "echo", extensionName: "Echo", folder: folder, script: script,
+                                       spec: .init(name: "Echo", run: "echo.sh"))
+        let ok = await ExtensionRunner.run(command, argument: "hi there")
+        #expect(ok.succeeded)
+        #expect(ok.output == "hi there|hi there|\(folder.lastPathComponent)\n")
+        let bad = await ExtensionRunner.run(command, argument: "fail")
+        #expect(bad.failure == "No such thing")
+    }
+}
+
+/// The runner's harder exits: a script that can't start, and one that leaves something
+/// running with its output still open.
+@Suite struct ExtensionRunnerEdgeTests {
+    func command(_ body: String, id: String) throws -> ExtensionCommand {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "hop-runner-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let script = folder.appending(path: "run.sh")
+        try body.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return ExtensionCommand(extensionID: id, extensionName: id, folder: folder, script: script,
+                                spec: .init(name: id, run: "run.sh", timeout: 3))
+    }
+
+    func cleanUp(_ command: ExtensionCommand) {
+        try? FileManager.default.removeItem(at: command.folder)
+        ExtensionLauncherTests.removeData(command.extensionID)
+    }
+
+    @Test func missingInterpreter() async throws {
+        let command = try command("#!/no/such/interpreter\necho hi\n", id: "hop-test-missing")
+        defer { cleanUp(command) }
+        let result = await ExtensionRunner.run(command, argument: nil)
+        #expect(!result.succeeded)
+        #expect(result.failure?.isEmpty == false)
+    }
+
+    @Test func backgroundChildHoldingThePipes() async throws {
+        let command = try command("#!/bin/sh\nsleep 4 &\necho hi\n", id: "hop-test-background")
+        defer { cleanUp(command) }
+        let started = Date.now
+        let result = await ExtensionRunner.run(command, argument: nil)
+        #expect(result.succeeded)
+        #expect(result.output == "hi\n")
+        #expect(Date.now.timeIntervalSince(started) < 2)
+    }
+
+    @Test func tooMuchOutput() async throws {
+        let command = try command("#!/bin/sh\nyes hello\n", id: "hop-test-flood")
+        defer { cleanUp(command) }
+        let result = await ExtensionRunner.run(command, argument: nil)
+        #expect(result.overflowed)
+        #expect(result.output.utf8.count == ExtensionRunner.outputLimit)
+        #expect(result.failure?.contains("too much") == true)
+    }
+}

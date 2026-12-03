@@ -54,3 +54,16 @@ import Testing
         #expect(model.rows.first?.id == "ask")
     }
 }
+
+@MainActor
+@Suite struct WindowLayoutCommandTests {
+    /// Window layouts are found by name like the other system commands.
+    @Test func layoutsAreFoundByName() {
+        let model = LauncherModel()
+        for (typed, title) in [("left half", "Left Half"), ("maximize", "Maximize Window"), ("next display", "Move Window to Next Display")] {
+            model.query = typed
+            model.refresh()
+            #expect(model.rows.prefix(3).contains { $0.title == title }, "\(typed) \u{2192} \(model.rows.prefix(3).map(\.title))")
+        }
+    }
+}

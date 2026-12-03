@@ -1,4 +1,5 @@
 import AppKit
+import HopCore
 
 /// Mac controls, found by name in the main search: "lock", "dark mode",
 /// "bluetooth settings".
@@ -9,6 +10,8 @@ struct SystemCommand {
         /// dialog, so a stray Return can't restart the Mac.
         case restart, shutDown, logOut
         case settings(String)
+        /// A window layout, done on the frontmost app's window.
+        case window(WindowLayout)
     }
 
     let name: String
@@ -25,7 +28,9 @@ struct SystemCommand {
         SystemCommand(name: "Restart", subtitle: "macOS asks to confirm first", symbol: "restart", actionName: "Restart\u{2026}", kind: .restart),
         SystemCommand(name: "Shut Down", subtitle: "macOS asks to confirm first", symbol: "power", actionName: "Shut Down\u{2026}", kind: .shutDown),
         SystemCommand(name: "Log Out", subtitle: "macOS asks to confirm first", symbol: "rectangle.portrait.and.arrow.right", actionName: "Log Out\u{2026}", kind: .logOut),
-    ] + settingsPanes.map { name, id in
+    ] + WindowLayout.allCases.map { layout in
+        SystemCommand(name: layout.name, subtitle: layout.subtitle, symbol: layout.symbol, actionName: "Move Window", kind: .window(layout))
+    } + settingsPanes.map { name, id in
         SystemCommand(name: name + " Settings", subtitle: "Open in System Settings", symbol: "gearshape", actionName: "Open Settings", kind: .settings(id))
     }
 
@@ -67,6 +72,10 @@ extension LauncherModel {
             runAppleScript("tell application \"loginwindow\" to \u{00AB}event aevtlogo\u{00BB}")
         case .settings(let id):
             if let url = URL(string: "x-apple.systempreferences:" + id) { NSWorkspace.shared.open(url) }
+        case .window(let layout):
+            // After the launcher has stepped aside; it never takes the frontmost app's
+            // place, so the window you were using is still the one in front.
+            DispatchQueue.main.async { WindowMover.apply(layout) }
         }
     }
 
