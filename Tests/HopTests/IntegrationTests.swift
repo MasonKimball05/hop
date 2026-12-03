@@ -27,6 +27,17 @@ import Testing
         let all = Set(LauncherModel().commands.map(\.name))
         #expect(all.isSuperset(of: ["Eclipse Tabs", "Library", "Jobs", "Homebase", "Daybook"]))
     }
+
+    /// Save to Wort is offered on German and English translations only with Wort here.
+    @Test func saveToWortNeedsWort() {
+        defer { Integrations.refresh() }
+        let model = LauncherModel()
+        Integrations.pretend([])
+        #expect(model.wortAction(source: "house", result: "Haus", target: "de") == nil)
+        Integrations.pretend([.wort])
+        #expect(model.wortAction(source: "house", result: "Haus", target: "de")?.title == "Save to Wort")
+        #expect(model.wortAction(source: "house", result: "maison", target: "fr") == nil)
+    }
 }
 
 @MainActor

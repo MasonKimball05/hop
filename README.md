@@ -6,7 +6,7 @@ A small keyboard launcher for macOS, in the spirit of Raycast and Spotlight.
 Press **⌥ Space**, type, press **Return**.
 
 Hop works on its own. It also works with a few other apps and servers (Daybook, Eclipse,
-a shelf library, Job Tracker, homebase), and each one's commands appear only when it's on
+a shelf library, Job Tracker, homebase, Wort), and each one's commands appear only when it's on
 the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
 
 The first time it runs, **Welcome to Hop** shows the shortcuts, checks what Ask Claude
@@ -117,6 +117,8 @@ menu bar and the launcher.
     [Job Tracker](https://github.com/MasonKimball05/job-tracker), and searches the board.
     **Add Job** opens its new-job form with the link from the clipboard.
   - **Homebase** starts, stops and restarts the apps on my desktop.
+  - **Wort** (my vocabulary app): on a German or English translation (`de house`),
+    ⌘K ▸ **Save to Wort** adds the pair to Wort in the background.
   - **Daybook** ([my calendar app](https://github.com/MasonKimball05/Daybook)) shows today's
     events, tasks due and countdowns; Return on a task checks it off. With nothing typed,
     the next event is at the top. Type `task call mom friday 3pm`, `event coffee thu 2pm`,

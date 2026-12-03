@@ -4,7 +4,7 @@ import Foundation
 /// (apps, files, the clipboard, Ask Claude); each of these adds commands only when
 /// it's on this Mac, so someone without them never sees a command that can't work.
 public enum Integration: String, CaseIterable, Sendable {
-    case daybook, eclipse, library, jobTracker, homebase
+    case daybook, eclipse, library, jobTracker, homebase, wort
 
     /// How Hop tells whether it's here.
     public enum Detection: Sendable, Equatable {
@@ -23,6 +23,7 @@ public enum Integration: String, CaseIterable, Sendable {
         case .library: "Library"
         case .jobTracker: "Job Tracker"
         case .homebase: "homebase"
+        case .wort: "Wort"
         }
     }
 
@@ -34,6 +35,7 @@ public enum Integration: String, CaseIterable, Sendable {
         case .library: "Search your shelf library and play it in Media Player: \u{201C}play \u{2026}\u{201D}"
         case .jobTracker: "Follow-ups due and new jobs, from Job Tracker"
         case .homebase: "Start, stop and restart the apps homebase runs"
+        case .wort: "Save to Wort on German and English translations (\u{2318}K), for your vocabulary"
         }
     }
 
@@ -44,6 +46,7 @@ public enum Integration: String, CaseIterable, Sendable {
         case .library: .appAndService(["com.masonkimball.MediaPlayer"], defaultsKey: "shelfURL")
         case .jobTracker: .service(defaultsKey: "jobTrackerURL")
         case .homebase: .service(defaultsKey: "homebaseURL")
+        case .wort: .app(["com.masonkimball.wort"])
         }
     }
 

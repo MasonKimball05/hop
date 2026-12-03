@@ -75,12 +75,7 @@ extension LauncherModel {
             if let result = translation.result {
                 var row = Row(id: "translation", title: result, subtitle: "\(target.name) \u{00B7} on-device", icon: .symbol("character.bubble.fill", .systemBlue),
                               actionName: "Copy Translation") { [unowned self] in copyAndClose(result) }
-                // German ⇄ English pairs can go straight into Wort (wort://add), in the background.
-                if let pair = Self.wortPair(source: source, result: result, target: target.code) {
-                    row.actions = [RowAction(title: "Save to Wort", symbol: "character.book.closed") { [unowned self] in
-                        saveToWort(german: pair.german, english: pair.english)
-                    }]
-                }
+                if let save = wortAction(source: source, result: result, target: target.code) { row.actions = [save] }
                 return [row]
             }
             if let problem = translation.problem {
@@ -93,6 +88,15 @@ extension LauncherModel {
             scheduleTranslation(source, to: target.code)
         }
         return [Row(id: "translation", title: "Translating to \(target.name)\u{2026}", subtitle: source, icon: .symbol("character.bubble"))]
+    }
+
+    /// German ⇄ English pairs can go straight into Wort (wort://add), in the background,
+    /// when Wort is installed and its integration is on.
+    func wortAction(source: String, result: String, target: String) -> RowAction? {
+        guard Integrations.isOn(.wort), let pair = Self.wortPair(source: source, result: result, target: target) else { return nil }
+        return RowAction(title: "Save to Wort", symbol: "character.book.closed") { [unowned self] in
+            saveToWort(german: pair.german, english: pair.english)
+        }
     }
 
     /// The German and English sides of a translation, when it is one ("de …" or "en …").
