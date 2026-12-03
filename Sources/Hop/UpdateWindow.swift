@@ -52,13 +52,9 @@ private struct UpdateView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                Image(systemName: "hare.fill")
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .shadow(color: .orange.opacity(0.3), radius: 8, y: 3)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Hop \(model.release.version) is available")
                         .font(.system(size: 17, weight: .semibold))

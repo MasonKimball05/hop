@@ -17,6 +17,7 @@ private struct RowHighlight: ViewModifier {
     let selected: Bool
     let hovered: Bool
     let cornerRadius: CGFloat
+    @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         content
@@ -29,7 +30,7 @@ private struct RowHighlight: ViewModifier {
                     // Over the panel there's little for glass to bend, so a hovered row
                     // is also lit a little and lifted, to read at a glance.
                     Color.clear
-                        .glassEffect(selected ? .regular.tint(.accentColor.opacity(0.22)) : .regular.tint(.white.opacity(0.15)), in: shape)
+                        .glassEffect(selected ? .regular.tint(theme.accent.opacity(theme == .standard ? 0.22 : 0.32)) : .regular.tint(.white.opacity(0.15)), in: shape)
                         .shadow(color: .black.opacity(selected ? 0 : 0.25), radius: 6, y: 2)
                         .transition(.opacity)
                 }

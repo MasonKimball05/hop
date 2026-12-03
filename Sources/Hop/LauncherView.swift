@@ -5,6 +5,9 @@ import SwiftUI
 struct LauncherView: View {
     @Bindable var model: LauncherModel
     @FocusState private var fieldFocused: Bool
+    @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
+    private var theme: Theme { Theme(rawValue: themeName) ?? .standard }
+    @AppStorage(Glassiness.key) private var solidity = 0.0
     @State private var hoveredAction: Int?
     /// Hover shows only once the mouse has really moved since the panel opened or the
     /// keyboard was last used. The panel opens wherever the pointer happens to rest, and
@@ -30,6 +33,8 @@ struct LauncherView: View {
             footer
         }
         .frame(width: LauncherPanel.size.width, height: LauncherPanel.size.height)
+        // The theme's colour, laid softly over the glass.
+        .background(theme.backdrop(solidity: solidity))
         .clipShape(Self.shape)
         // The panel itself is a pane of Liquid Glass, like Spotlight's.
         .glassEffect(.regular, in: Self.shape)
@@ -43,6 +48,7 @@ struct LauncherView: View {
                 pointerStart = point
             }
         }
+        .themed(theme)
         .onAppear { fieldFocused = true }
         .onChange(of: model.openCount) {
             fieldFocused = true
@@ -71,10 +77,10 @@ struct LauncherView: View {
             if let title = model.mode.title {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(theme.accent)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.15), in: .capsule)
+                    .background(theme.accent.opacity(0.15), in: .capsule)
             } else {
                 // The field's icon says what Return will do with what's typed.
                 let asking = model.question(in: model.query.trimmingCharacters(in: .whitespaces)) != nil
@@ -232,6 +238,7 @@ struct LauncherView: View {
         case .library: "Plays in Media Player, resuming where any Mac left off"
         case .jobs: "From Job Tracker at \(Self.host("jobTrackerURL"))"
         case .daybook: "From Daybook; Return on a task checks it off"
+        case .extensionList(let command, _): "From the \(command.extensionName) extension"
         }
     }
 }
@@ -242,6 +249,7 @@ private struct RowView: View {
     /// Whether hover shows at all (only once the pointer has really moved).
     let hoverShown: Bool
     let icon: NSImage?
+    @Environment(\.theme) private var theme
     /// Each row tracks its own hover, so the pointer crossing rows (as they scroll
     /// under it) redraws those two rows, not the whole list.
     @State private var hovered = false
@@ -284,7 +292,7 @@ private struct RowView: View {
             if let icon { Image(nsImage: icon).resizable().interpolation(.high) }
         case .symbol(let name, let color):
             // A tile like an app icon's, so commands sit as clearly as apps beside them.
-            IconTile(symbol: name, color: color.map { Color(nsColor: $0) } ?? Color(white: 0.48), size: 28)
+            IconTile(symbol: name, color: color.map { Color(nsColor: $0) } ?? theme.tile, size: 28)
         }
     }
 }

@@ -159,13 +159,9 @@ private struct WelcomeView: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            Image(systemName: "hare.fill")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 64, height: 64)
-                .background(LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: .orange.opacity(0.35), radius: 10, y: 4)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 76, height: 76)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Welcome to Hop").font(.system(size: 24, weight: .semibold))
                 VStack(alignment: .leading, spacing: 5) {

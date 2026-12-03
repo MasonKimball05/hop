@@ -108,6 +108,15 @@ menu bar and the launcher.
   keywords, plus bookmarks found by name. Edit them in `quicklinks.json`.
 - **System**: Lock Screen, Sleep, Toggle Dark Mode, Restart/Shut Down/Log Out (macOS
   confirms), and System Settings panes by name.
+- **Window layouts** for the window you were using: Left/Right/Top/Bottom Half, the four
+  quarters, thirds and two-thirds, Maximize, Almost Maximize, Center, Move Window to Next
+  Display, and Restore Window (back to where it was before Hop moved it). Type part of
+  the name (`left half`, `max`, `next display`). Needs Accessibility, like Paste into App.
+- **Extensions**: your own commands, as a script in any language. Hop can show what it
+  prints in a toast, copy or paste it, or list it as rows you search and act on. Each
+  extension stays off until you turn it on in Settings ▸ Extensions, and switches itself
+  off if its files change. See [docs/extensions.md](docs/extensions.md) and the
+  [examples](Examples/Extensions).
 - **Other integrations**, each shown only when it's here (an app installed, or a
   server's address set in Settings ▸ Integrations ▸ Self-hosted servers):
   - **Library** (`play arrival`) searches my desktop's media server
@@ -208,12 +217,14 @@ One-time setup:
    Then delete the exported `.p12`; keep the `.p8` somewhere safe.
 
 The release workflow imports the certificate into a temporary keychain, runs
-`make notarized` (sign, notarize, staple, and check with Gatekeeper) and deletes the
-keychain afterwards. To do the same on your Mac, save the key once and pass its name:
+`make dmg` (sign, notarize and staple Hop.app, then the same for a DMG holding it, and
+check both with Gatekeeper), publishes **Hop-<version>.dmg** (what people download) and
+**Hop-<version>.zip** (what Hop's updater installs), and deletes the keychain afterwards.
+To do the same on your Mac, save the key once and pass its name:
 
 ```bash
 xcrun notarytool store-credentials hop-notary --key path/to/AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <Issuer ID>
-make notarized NOTARY_PROFILE=hop-notary
+make dmg NOTARY_PROFILE=hop-notary     # or make notarized for just the app and zip
 ```
 
 ### Ask Claude

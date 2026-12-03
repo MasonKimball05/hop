@@ -25,7 +25,7 @@ DEVELOPER_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | a
 # API key (NOTARY_KEY=path/to/key.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…), as CI does.
 NOTARY_AUTH = $(if $(NOTARY_PROFILE),--keychain-profile "$(NOTARY_PROFILE)",--key "$(NOTARY_KEY)" --key-id "$(NOTARY_KEY_ID)" --issuer "$(NOTARY_ISSUER)")
 
-.PHONY: test app dist notarized install dev run clean
+.PHONY: test app dist notarized dmg install dev run clean
 
 test:
 	swift test --scratch-path $(BUILD)
@@ -37,6 +37,9 @@ app:
 	mkdir -p $(APP)/Contents/MacOS
 	cp "$$(swift build -c release --scratch-path $(BUILD) --show-bin-path)/Hop" $(APP)/Contents/MacOS/Hop
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
+	@# The icon is drawn by scripts/make-icon.swift (run it again after changing the hare).
+	mkdir -p $(APP)/Contents/Resources
+	cp Resources/Hop.icns $(APP)/Contents/Resources/Hop.icns
 	codesign --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(TIMESTAMP) $(APP)
 	@codesign -dvv $(APP) 2>&1 | grep -E '^(Authority|Signature)=' | head -1
 
@@ -60,6 +63,28 @@ notarized:
 	rm -f $(CACHE)/Hop.zip
 	ditto -c -k --keepParent $(APP) $(CACHE)/Hop.zip
 	spctl --assess --type execute --verbose=2 $(APP)
+
+# Hop-<version>.dmg for downloading: the notarized Hop.app and a link to Applications to
+# drag it onto, itself signed, notarized and stapled so it opens without a warning.
+# Builds and notarizes the app first (Hop.zip comes out of that too, for the updater).
+DMG = $(CACHE)/Hop-$(VERSION).dmg
+dmg: notarized
+	rm -rf $(CACHE)/dmg
+	rm -f $(DMG)
+	mkdir -p $(CACHE)/dmg
+	ditto $(APP) $(CACHE)/dmg/Hop.app
+	ln -s /Applications $(CACHE)/dmg/Applications
+	hdiutil create -volname Hop -srcfolder $(CACHE)/dmg -format UDZO -quiet $(DMG)
+	rm -rf $(CACHE)/dmg
+	codesign --sign "$(DEVELOPER_ID)" --timestamp $(DMG)
+	@result=$$(xcrun notarytool submit $(DMG) $(NOTARY_AUTH) --wait --output-format json); echo "$$result"; \
+	if ! echo "$$result" | grep -Eq '"status" *: *"Accepted"'; then \
+		id=$$(echo "$$result" | sed -nE 's/.*"id" *: *"([^"]+)".*/\1/p'); \
+		[ -n "$$id" ] && xcrun notarytool log "$$id" $(NOTARY_AUTH); \
+		exit 1; \
+	fi
+	xcrun stapler staple $(DMG)
+	spctl --assess --type open --context context:primary-signature --verbose=2 $(DMG)
 
 # Replaces ~/Applications/Hop.app and starts it.
 install: app
@@ -86,6 +111,8 @@ dev: app
 	plutil -replace CFBundleDisplayName -string "Hop Dev" $(DEV)/Contents/Info.plist
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)-dev" $(DEV)/Contents/Info.plist
 	plutil -replace CFBundleVersion -string "$(COMMIT)" $(DEV)/Contents/Info.plist
+	@# The purple icon, under the same name the Info.plist asks for.
+	cp Resources/HopDev.icns $(DEV)/Contents/Resources/Hop.icns
 	@# hop:// links stay with Hop.
 	plutil -remove CFBundleURLTypes $(DEV)/Contents/Info.plist
 	codesign --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(DEV)

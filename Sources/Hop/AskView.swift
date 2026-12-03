@@ -7,6 +7,9 @@ struct AskView: View {
     @Bindable var model: AskModel
     @FocusState private var fieldFocused: Bool
     @State private var dropTargeted = false
+    @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
+    private var theme: Theme { Theme(rawValue: themeName) ?? .standard }
+    @AppStorage(Glassiness.key) private var solidity = 0.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,17 +23,20 @@ struct AskView: View {
             }
         }
         .frame(minWidth: 320, minHeight: 300)
+        // The theme's colour over the window's material.
+        .background(theme.backdrop(solidity: solidity))
         .background(.regularMaterial)
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: drop)
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .strokeBorder(theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .background(theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     .overlay(Label("Drop to ask about it", systemImage: "paperclip").font(.system(size: 14, weight: .medium)))
                     .padding(6)
             }
         }
+        .themed(theme)
         .onAppear { fieldFocused = true }
         .onChange(of: model.focusCount) { fieldFocused = true }
     }
@@ -83,7 +89,7 @@ struct AskView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .foregroundStyle(model.isTakingNotes ? Color.accentColor : .secondary)
+            .foregroundStyle(model.isTakingNotes ? theme.accent : .secondary)
             .help(model.isTakingNotes ? "Taking notes: each answer goes in today\u{2019}s file in Hop Notes" : "Study notes")
             Toggle(isOn: $model.isTutoring) {
                 Label("Tutor Mode", systemImage: model.isTutoring ? "graduationcap.fill" : "graduationcap")
@@ -91,14 +97,14 @@ struct AskView: View {
             .toggleStyle(.button)
             .labelStyle(.iconOnly)
             .buttonStyle(.hoverGlass)
-            .foregroundStyle(model.isTutoring ? Color.accentColor : .secondary)
+            .foregroundStyle(model.isTutoring ? theme.accent : .secondary)
             .help(model.isTutoring
                   ? "Tutor mode: Claude guides you and checks your work instead of giving answers. Click to turn off."
                   : "Tutor mode: guide and check my work instead of giving answers")
             Button("Past Conversations", systemImage: "clock.arrow.circlepath", action: model.toggleHistory)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.hoverGlass)
-                .foregroundStyle(model.showingHistory ? Color.accentColor : .secondary)
+                .foregroundStyle(model.showingHistory ? theme.accent : .secondary)
                 .help("Past conversations (\u{2318}Y)")
                 .keyboardShortcut("y", modifiers: .command)
             Button("New Chat", systemImage: "square.and.pencil", action: model.newChat)
@@ -368,7 +374,7 @@ struct AskView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.hoverGlass)
                     .font(.system(size: 18))
-                    .foregroundStyle(canSend ? Color.accentColor : .secondary)
+                    .foregroundStyle(canSend ? theme.accent : .secondary)
                     .disabled(!canSend)
             }
         }
@@ -383,6 +389,7 @@ private struct MessageView: View {
     let paste: () -> Void
     let addToDaybook: ([Deadlines.Item]) -> Void
     let wasAdded: (Deadlines.Item) -> Bool
+    @Environment(\.theme) private var theme
 
     var body: some View {
         switch message.role {
@@ -395,7 +402,7 @@ private struct MessageView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(theme.accent.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     if message.withScreen {
                         Label("with screenshot", systemImage: "camera.viewfinder")
                             .font(.system(size: 11))

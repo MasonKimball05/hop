@@ -1,0 +1,19 @@
+{
+  "name": "Weather",
+  "description": "Current weather for any city, from wttr.in",
+  "author": "Hop",
+  "version": "1.0",
+  "commands": [
+    {
+      "name": "Weather",
+      "subtitle": "Type “wx paris”",
+      "symbol": "cloud.sun.fill",
+      "color": "blue",
+      "keyword": "wx",
+      "run": "forecast.sh",
+      "argument": { "placeholder": "city" },
+      "output": "list",
+      "timeout": 15
+    }
+  ]
+}

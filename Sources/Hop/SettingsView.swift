@@ -107,12 +107,16 @@ struct SettingsView: View {
     @AppStorage("homebaseURL") private var homebaseURL = ""
     @AppStorage("jobTrackerURL") private var jobTrackerURL = ""
     @AppStorage("shelfURL") private var shelfURL = ""
+    @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
+    @AppStorage(Glassiness.key) private var solidity = 0.0
     @AppStorage(Updater.checkKey) private var checkUpdates = true
     @AppStorage(Updater.autoKey) private var autoUpdate = false
     /// What's on this Mac and what's turned off, read when the window opens.
     @State private var detected: Set<Integration> = []
     @State private var off: Set<Integration> = []
     @State private var showServers = false
+    @State private var extensions: [HopExtension] = []
+    @State private var extensionStatus: [String: ExtensionStore.Status] = [:]
 
     private func isOn(_ integration: Integration) -> Bool { detected.contains(integration) && !off.contains(integration) }
 
@@ -120,11 +124,20 @@ struct SettingsView: View {
         Integrations.refresh()
         detected = Integrations.detected
         off = Set(Integration.allCases.filter { UserDefaults.standard.bool(forKey: $0.offKey) })
+        reloadExtensions()
+    }
+
+    private func reloadExtensions() {
+        ExtensionStore.reload()
+        extensions = ExtensionStore.all
+        extensionStatus = Dictionary(uniqueKeysWithValues: extensions.map { ($0.id, ExtensionStore.status($0)) })
     }
 
     var body: some View {
         Form {
+            appearance
             integrations
+            extensionsSection
 
             Section("Ask Claude") {
                 Picker("Model", selection: $model) {
@@ -273,6 +286,29 @@ struct SettingsView: View {
 
     /// The other apps on this Mac that Hop works with, each with a switch. Those that
     /// aren't here aren't offered; servers are set up under Self-hosted servers.
+    private var appearance: some View {
+        Section("Appearance") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Theme")
+                HStack(spacing: 12) {
+                    ForEach(Theme.allCases) { theme in
+                        ThemeSwatch(theme: theme, selected: themeName == theme.rawValue) { themeName = theme.rawValue }
+                    }
+                }
+                Text("Colours the launcher and Ask Claude. Default is plain glass in your Mac\u{2019}s accent colour; Midnight is always dark.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("Glass") {
+                HStack(spacing: 8) {
+                    Text("Clear").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Slider(value: $solidity, in: 0...1)
+                    Text("Solid").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var integrations: some View {
         Section {
             let here = Integration.allCases.filter(detected.contains)
@@ -310,6 +346,93 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: Extensions
+
+    private var extensionsSection: some View {
+        Section {
+            if extensions.isEmpty {
+                Text("Add your own commands with a script in any language. New extensions stay off until you turn them on here.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(extensions) { ext in
+                extensionRow(ext)
+            }
+            HStack {
+                Button("Open Extensions Folder") {
+                    try? FileManager.default.createDirectory(at: ExtensionStore.folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(ExtensionStore.folder)
+                }
+                Button("New Extension\u{2026}") {
+                    if let folder = try? ExtensionStore.createTemplate() {
+                        NSWorkspace.shared.activateFileViewerSelecting([folder.appending(path: Extensions.manifestName)])
+                    }
+                    reloadExtensions()
+                }
+                Spacer()
+                Link("How to write one", destination: URL(string: "https://github.com/MasonKimball05/hop/blob/main/docs/extensions.md")!)
+                    .font(.system(size: 12))
+            }
+        } header: {
+            Text("Extensions")
+        } footer: {
+            Text("Extensions run with your permissions, like any app. Turn on only ones you trust. If its manifest or a script it runs changes, Hop turns it off until you look again.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func extensionRow(_ ext: HopExtension) -> some View {
+        let status = extensionStatus[ext.id] ?? .off
+        let commands = ext.manifest?.commands.map(\.name) ?? []
+        let byline = [ext.manifest?.version.map { "v\($0)" }, ext.manifest?.author.flatMap { $0.isEmpty ? nil : "by \($0)" }]
+            .compactMap { $0 }.joined(separator: " ")
+        let title = byline.isEmpty ? Text(ext.name) : Text("\(ext.name)  \(Text(byline).foregroundStyle(.secondary))")
+        return VStack(alignment: .leading, spacing: 5) {
+            Toggle(isOn: Binding(get: { status == .on }, set: { on in
+                ExtensionStore.setOn(on, ext)
+                reloadExtensions()
+            })) {
+                title
+                if let description = ext.manifest?.description, !description.isEmpty { Text(description) }
+                if !commands.isEmpty { Text("Commands: \(ListFormatter.localizedString(byJoining: commands))") }
+            }
+            .disabled(!ext.isUsable)
+            if status == .changed {
+                Label("Changed since you turned it on. Check what changed, then turn it on again.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            }
+            ForEach(Array(ext.problems.enumerated()), id: \.offset) { _, problem in
+                HStack(spacing: 6) {
+                    Label(problem.text, systemImage: "xmark.octagon.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                    if case .notExecutable(let url) = problem {
+                        Button("Make Executable") {
+                            ExtensionStore.makeExecutable(url)
+                            reloadExtensions()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                Text("Runs \(ListFormatter.localizedString(byJoining: ext.files.filter { $0.lastPathComponent != Extensions.manifestName }.map(\.lastPathComponent)))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([ext.url])
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Show in Finder")
+            }
+        }
+    }
+
     private func serverField(_ name: String, text: Binding<String>, example: String) -> some View {
         TextField(name, text: text, prompt: Text(example))
             .textContentType(.URL)
@@ -324,5 +447,39 @@ struct SettingsView: View {
         panel.showsHiddenFiles = !directory
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return url.path
+    }
+}
+
+/// One theme in Settings: its colours on a small tile, its name, and a ring when chosen.
+private struct ThemeSwatch: View {
+    let theme: Theme
+    let selected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(theme.gradient.isEmpty
+                          ? AnyShapeStyle(.quaternary)
+                          : AnyShapeStyle(LinearGradient(colors: theme.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)))
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(theme.accent).frame(width: 12, height: 12)
+                            .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
+                            .padding(5)
+                    }
+                    .frame(width: 46, height: 34)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(selected ? theme.accent : .clear, lineWidth: 2.5)
+                        .padding(-4))
+                Text(theme.name)
+                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
+            }
+            .padding(.top, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(theme.name)
     }
 }
