@@ -5,6 +5,22 @@
 A small keyboard launcher for macOS, in the spirit of Raycast and Spotlight.
 Press **⌥ Space**, type, press **Return**.
 
+Hop works on its own. It also works with a few other apps and servers (Daybook, Eclipse,
+a shelf library, Job Tracker, homebase), and each one's commands appear only when it's on
+the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
+
+The first time it runs, **Welcome to Hop** shows the shortcuts, checks what Ask Claude
+needs (Claude Code, Screen Recording, Accessibility) as you set each up, and lists the
+integrations found. It's in the menu bar and the launcher to open again.
+
+Hop **updates itself** from this repo's GitHub releases: it checks once a day and asks
+before installing a new version (Install and Relaunch, Later, Skip This Version), or,
+with Settings ▸ Updates ▸ Install updates automatically, installs it and relaunches
+once none of its windows are open. It installs only an app signed by the same
+Developer ID team as the running one; a copy without a Developer ID, or one that can't
+write to its folder, is sent to the release page instead. Check for Updates is in the
+menu bar and the launcher.
+
 - **Find files** (`f syllabus`): by name, anywhere in your home folder, from Spotlight's
   index. Recently used files first; dependency folders (node_modules, vendor, .git…) left out.
 - **⌘K on any result** for everything else it can do: Show in Finder, Copy Path, Copy
@@ -20,7 +36,7 @@ Press **⌥ Space**, type, press **Return**.
   follow-ups keep the conversation. It runs through the `claude` CLI, signed in with my
   Claude account, so there's no API key. Advice only: it has no tools, so it can't click,
   run commands or touch files.
-- **Eclipse, my browser**:
+- **Eclipse** (when it's installed):
   - **Switch to any tab:** type part of a tab's title, address or Space and matching
     tabs appear with their site icons; Return brings that exact tab up in its Space
     (starting Eclipse if it isn't running). `tab …` lists them all; ⌘K has Copy Link
@@ -82,8 +98,8 @@ Press **⌥ Space**, type, press **Return**.
   anything a password manager marks as secret is never recorded.
 - **Snippets**: saved text with `{date}`, `{time}` and `{clipboard}` placeholders. In
   Snippets, type a name and press Return to save what's on the clipboard.
-- **Repos** (`repo hop`): my projects in ~/projects/GitHub with branch and
-  uncommitted/unpushed counts. Open one in the IDE that fits it (Xcode for Swift,
+- **Repos** (`repo hop`): the git projects in your projects folder (found by itself, or
+  set in Settings) with branch and uncommitted/unpushed counts. Open one in the IDE that fits it (Xcode for Swift,
   GoLand for Go, PyCharm for Python, IntelliJ for Java, VS Code otherwise), WezTerm,
   GitHub Desktop, Finder or GitHub. Its actions also show the current branch's pull
   request with its checks, and the latest CI run, through `gh` when it's signed in.
@@ -92,7 +108,8 @@ Press **⌥ Space**, type, press **Return**.
   keywords, plus bookmarks found by name. Edit them in `quicklinks.json`.
 - **System**: Lock Screen, Sleep, Toggle Dark Mode, Restart/Shut Down/Log Out (macOS
   confirms), and System Settings panes by name.
-- **My own services**:
+- **Other integrations**, each shown only when it's here (an app installed, or a
+  server's address set in Settings ▸ Integrations ▸ Self-hosted servers):
   - **Library** (`play arrival`) searches my desktop's media server
     ([shelf](https://github.com/MasonKimball05/shelf)) and plays in Media Player.
     It uses Media Player's library token from the Keychain; macOS asks once.
@@ -118,7 +135,15 @@ with no Dock icon.
 ```bash
 make test      # unit tests for the matching, calculator, units, history and clients
 make install   # builds Hop.app, copies it to ~/Applications and starts it
+make dev       # builds Hop Dev from this checkout, to try changes before they ship
 ```
+
+Hop Dev (`~/Applications/HopDev.app`) is a separate app: a purple hare, its build and
+commit at the top of its menu, and its own settings (copied from Hop's the first time)
+and its own Screen Recording and Accessibility permissions. It shares Hop's files in
+Application Support, leaves hop:// links to Hop, and never updates itself. The two
+use the same shortcuts, so `make dev` quits Hop and `make install` quits Hop Dev. To
+start Hop Dev's settings over: `defaults delete com.masonkimball.Hop.dev`.
 
 Requires macOS 26 and Xcode 26 (Swift 6.2+). Builds go to `~/Library/Caches/Hop`
 rather than `.build/`: this repo sits in an iCloud-synced folder, and iCloud's
@@ -347,13 +372,20 @@ again in that Accessibility list.
 | Shortcuts | `Sources/HopCore/Shortcuts.swift`, `Sources/Hop/SettingsView.swift`, `HotKey.swift` | Stored as only what differs from the defaults. Hop's own shortcuts are unregistered while you record one, or pressing ⌥Space would open Hop instead of reaching the recorder. Hold-to-talk uses Carbon's key-released event. |
 | Clipboard | `Sources/Hop/ClipboardMonitor.swift` | Checks the pasteboard's change counter twice a second, the way every clipboard manager does. Skips types listed at nspasteboard.org as concealed or transient. |
 
-The desktop services default to `arkans-pc1` (homebase on 8090, shelf on 8095,
-Job Tracker on 5206). To point one elsewhere:
+The self-hosted servers have no address built in; set them in Settings ▸ Integrations ▸
+Self-hosted servers, or:
 
 ```bash
-defaults write com.masonkimball.Hop homebaseURL http://other-host:8090
-defaults write com.masonkimball.Hop shelfURL http://other-host:8095
-defaults write com.masonkimball.Hop jobTrackerURL http://other-host:5206
+defaults write com.masonkimball.Hop homebaseURL http://my-server:8090
+defaults write com.masonkimball.Hop shelfURL http://my-server:8095
+defaults write com.masonkimball.Hop jobTrackerURL http://my-server:5206
+```
+
+To see Hop as someone without any integrations would (no restart needed; `defaults
+delete` to undo):
+
+```bash
+defaults write com.masonkimball.Hop integrationsHidden -bool YES
 ```
 
 Bookmarks, search keywords and snippets live in `~/Library/Application Support/Hop/`

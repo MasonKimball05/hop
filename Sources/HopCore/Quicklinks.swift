@@ -37,15 +37,8 @@ public enum Quicklinks {
         Quicklink(name: "Go Packages", url: "https://pkg.go.dev/search?q={query}", keyword: "go"),
         Quicklink(name: "PyPI", url: "https://pypi.org/search/?q={query}", keyword: "pypi"),
         Quicklink(name: "MDN", url: "https://developer.mozilla.org/en-US/search?q={query}", keyword: "mdn"),
-        // Bookmarks
-        Quicklink(name: "Parliament", url: "https://am-parliament.org"),
-        Quicklink(name: "Portfolio", url: "https://masonkimball.dev"),
-        Quicklink(name: "My GitHub", url: "https://github.com/MasonKimball05"),
-        Quicklink(name: "homebase Dashboard", url: "http://arkans-pc1:8090"),
-        Quicklink(name: "Job Tracker", url: "http://arkans-pc1:5206"),
-        Quicklink(name: "Sentinel Dashboard", url: "http://arkans-pc1:8484"),
-        Quicklink(name: "Cloudflare Dashboard", url: "https://dash.cloudflare.com"),
-        Quicklink(name: "Cloud Run (site checkup)", url: "https://console.cloud.google.com/run?project=site-checkup-510202"),
+        // Bookmarks are added in quicklinks.json ("Edit Quicklinks"); it starts with
+        // just these searches.
     ]
 
     /// "g swift actors" -> (Google, "swift actors"). Keywords are matched whole

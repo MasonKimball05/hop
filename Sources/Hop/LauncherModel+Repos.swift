@@ -1,7 +1,7 @@
 import AppKit
 import HopCore
 
-// Repos: my projects in ~/projects/GitHub, and ports: what's listening where.
+// Repos: the git projects in the projects folder, and ports: what's listening where.
 extension LauncherModel {
     // MARK: Repos
 
@@ -16,7 +16,7 @@ extension LauncherModel {
 
     func repoRows(matching text: String) -> [Row] {
         if repos.isEmpty && mode == .repos {
-            return [Row(id: "repos-empty", title: isLoading ? "Looking in ~/projects/GitHub\u{2026}" : "No git repos in ~/projects/GitHub",
+            return [Row(id: "repos-empty", title: isLoading ? "Looking in \(Repos.folderName)\u{2026}" : "No git repos in \(Repos.folderName)",
                         icon: .symbol("folder"))]
         }
         return Ranking.rank(repos, query: text, name: \.name, key: { "repo:" + $0.url.path }, usage: usage, limit: 60).map { repo in
@@ -25,7 +25,7 @@ extension LauncherModel {
                 RowAction(title: "Open in \(ide.rawValue)", symbol: "chevron.left.forwardslash.chevron.right") { [unowned self] in
                     openWith(ide.rawValue, repo.url)
                 },
-                RowAction(title: "Open in WezTerm", symbol: "terminal") { [unowned self] in openTerminal(at: repo.url) },
+                RowAction(title: "Open in \(terminalName)", symbol: "terminal") { [unowned self] in openTerminal(at: repo.url) },
             ]
             if let web = repoStatus[repo.url]?.webURL {
                 actions.append(RowAction(title: "Open on GitHub", symbol: "globe") { [unowned self] in open(web) })
@@ -45,15 +45,19 @@ extension LauncherModel {
             Row(id: "open-ide", title: "Open in \(preferred.rawValue)", icon: .symbol("chevron.left.forwardslash.chevron.right"),
                 actionName: "Open") { [unowned self] in openWith(preferred.rawValue, repo.url) },
         ]
-        if preferred != .vscode {
+        if preferred != .vscode, isInstalled(.vscode) {
             out.append(Row(id: "open-vscode", title: "Open in Visual Studio Code", icon: .symbol("chevron.left.forwardslash.chevron.right"),
                            actionName: "Open") { [unowned self] in openWith("Visual Studio Code", repo.url) })
         }
         out += [
-            Row(id: "open-term", title: "Open in WezTerm", subtitle: "A new window in the repo folder", icon: .symbol("terminal"),
+            Row(id: "open-term", title: "Open in \(terminalName)", subtitle: "A new window in the repo folder", icon: .symbol("terminal"),
                 actionName: "Open") { [unowned self] in openTerminal(at: repo.url) },
-            Row(id: "open-ghd", title: "Open in GitHub Desktop", icon: .symbol("arrow.triangle.branch"),
-                actionName: "Open") { [unowned self] in openWith("GitHub Desktop", repo.url) },
+        ]
+        if isInstalled("GitHub Desktop") {
+            out.append(Row(id: "open-ghd", title: "Open in GitHub Desktop", icon: .symbol("arrow.triangle.branch"),
+                           actionName: "Open") { [unowned self] in openWith("GitHub Desktop", repo.url) })
+        }
+        out += [
             Row(id: "finder", title: "Show in Finder", icon: .symbol("folder"), actionName: "Show") { [unowned self] in
                 hide()
                 NSWorkspace.shared.activateFileViewerSelecting([repo.url])
@@ -175,9 +179,20 @@ extension LauncherModel {
     private func ide(for repo: Repo) -> Repos.IDE {
         if let known = repoIDE[repo.url] { return known }
         let files = Set((try? FileManager.default.contentsOfDirectory(atPath: repo.url.path)) ?? [])
-        let ide = Repos.preferredIDE(forFilesAt: files)
+        let ide = Repos.preferredIDE(forFilesAt: files, installed: isInstalled)
         repoIDE[repo.url] = ide
         return ide
+    }
+
+    private func isInstalled(_ ide: Repos.IDE) -> Bool { isInstalled(ide.rawValue) }
+
+    private func isInstalled(_ appName: String) -> Bool { apps.contains { $0.name == appName } }
+
+    private static let wezterm = "/Applications/WezTerm.app/Contents/MacOS/wezterm"
+
+    /// The terminal "Open in …" uses: WezTerm when it's installed, else Terminal.
+    private var terminalName: String {
+        FileManager.default.isExecutableFile(atPath: Self.wezterm) ? "WezTerm" : "Terminal"
     }
 
     private func openWith(_ appName: String, _ url: URL) {
@@ -189,10 +204,11 @@ extension LauncherModel {
         NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// `wezterm start --cwd` opens a window in the running WezTerm, or starts it.
+    /// `wezterm start --cwd` opens a window in the running WezTerm, or starts it;
+    /// without WezTerm, Terminal opens the folder.
     private func openTerminal(at url: URL) {
         hide()
-        let wezterm = "/Applications/WezTerm.app/Contents/MacOS/wezterm"
+        let wezterm = Self.wezterm
         guard FileManager.default.isExecutableFile(atPath: wezterm) else {
             NSWorkspace.shared.open([url], withApplicationAt: URL(filePath: "/System/Applications/Utilities/Terminal.app"),
                                     configuration: NSWorkspace.OpenConfiguration())

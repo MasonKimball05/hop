@@ -164,3 +164,108 @@ import Testing
         #expect(matches.first?.score == 85 && matches.first?.location == nil)
     }
 }
+
+@Suite struct IntegrationDetectionTests {
+    @Test func appsAreDetectedByBundleID() {
+        let installed: (String) -> Bool = { $0 == "com.masonkimball.Daybook" }
+        #expect(Integration.daybook.isDetected(installed: installed, setting: { _ in nil }))
+        #expect(!Integration.eclipse.isDetected(installed: installed, setting: { _ in nil }))
+    }
+
+    @Test func serversNeedAnAddressWithAHost() {
+        #expect(!Integration.homebase.isDetected(installed: { _ in false }, setting: { _ in nil }))
+        #expect(!Integration.homebase.isDetected(installed: { _ in false }, setting: { _ in "not a url" }))
+        #expect(!Integration.homebase.isDetected(installed: { _ in false }, setting: { _ in "" }))
+        #expect(Integration.homebase.isDetected(installed: { _ in false }, setting: { _ in "http://box:8090" }))
+    }
+
+    @Test func theLibraryNeedsMediaPlayerAndItsServer() {
+        let server: (String) -> String? = { $0 == "shelfURL" ? "http://box:8095" : nil }
+        #expect(!Integration.library.isDetected(installed: { _ in false }, setting: server))
+        #expect(!Integration.library.isDetected(installed: { _ in true }, setting: { _ in nil }))
+        #expect(Integration.library.isDetected(installed: { $0 == "com.masonkimball.MediaPlayer" }, setting: server))
+    }
+
+    @Test func theProjectsFolderIsTheFirstUsualOneWithARepo() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "hop-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        #expect(Repos.detectFolder(in: home).lastPathComponent == "Developer")
+        try FileManager.default.createDirectory(at: home.appending(path: "Projects/empty"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home.appending(path: "code/app/.git"), withIntermediateDirectories: true)
+        #expect(Repos.detectFolder(in: home).lastPathComponent == "code")
+    }
+}
+
+@Suite struct InstalledIDETests {
+    @Test func fallsBackToAnInstalledIDE() {
+        let goFiles: Set<String> = ["go.mod"]
+        #expect(Repos.preferredIDE(forFilesAt: goFiles, installed: { _ in true }) == .goland)
+        #expect(Repos.preferredIDE(forFilesAt: goFiles, installed: { $0 != .goland }) == .vscode)
+        #expect(Repos.preferredIDE(forFilesAt: goFiles, installed: { $0 == .xcode }) == .xcode)
+        #expect(Repos.preferredIDE(forFilesAt: goFiles, installed: { _ in false }) == .goland)
+    }
+}
+
+@Suite struct UpdatesTests {
+    static let release = """
+        {"tag_name": "v0.8.0", "html_url": "https://github.com/MasonKimball05/hop/releases/tag/v0.8.0",
+         "draft": false, "prerelease": false,
+         "body": "Download **Hop-0.8.0.zip**, unzip it and move **Hop.app** to Applications.\\r\\n\\r\\n## What's Changed\\r\\n* Updates by themselves",
+         "assets": [{"name": "Hop-0.8.0.dmg", "browser_download_url": "https://example.com/Hop-0.8.0.dmg"},
+                    {"name": "Hop-0.8.0.zip", "browser_download_url": "https://example.com/Hop-0.8.0.zip"}]}
+        """
+
+    @Test func readsTheLatestRelease() throws {
+        let release = try #require(Updates.parse(Data(Self.release.utf8)))
+        #expect(release.version == "0.8.0")
+        #expect(release.zipURL.absoluteString == "https://example.com/Hop-0.8.0.zip")
+        #expect(release.pageURL.lastPathComponent == "v0.8.0")
+        #expect(release.notes == "## What's Changed\n* Updates by themselves")
+    }
+
+    @Test func skipsReleasesWithoutAZipOrNotFinished() {
+        let noZip = Self.release.replacingOccurrences(of: "Hop-0.8.0.zip\"", with: "Hop-0.8.0.tar\"")
+        #expect(Updates.parse(Data(noZip.utf8)) == nil)
+        let pre = Self.release.replacingOccurrences(of: "\"prerelease\": false", with: "\"prerelease\": true")
+        #expect(Updates.parse(Data(pre.utf8)) == nil)
+        #expect(Updates.parse(Data("{\"message\": \"API rate limit exceeded\"}".utf8)) == nil)
+    }
+
+    @Test func notesWithoutHeadingsAreKept() {
+        #expect(Updates.notes(from: "Just a fix.") == "Just a fix.")
+        #expect(Updates.notes(from: "# Big one\nText") == "# Big one\nText")
+    }
+
+    @Test(arguments: [
+        ("0.8.0", "0.7.0", true), ("0.10.0", "0.9.2", true), ("1.0", "0.9.9", true),
+        ("0.7.0", "0.7.0", false), ("1.0", "1.0.0", false), ("0.6.0", "0.7.0", false),
+        ("0.7.1", "0.7.0-dev", true), ("0.7.0", "0.7.0-dev", false),
+    ])
+    func comparesVersions(_ version: String, _ current: String, _ newer: Bool) {
+        #expect(Updates.isNewer(version, than: current) == newer)
+    }
+}
+
+@Suite struct ReleaseChangesTests {
+    @Test func cleansGitHubGeneratedNotes() {
+        let notes = """
+            ## What's Changed
+            * Release: stop when signing secrets are only partly set by @MasonKimball05 in https://github.com/MasonKimball05/hop/pull/8
+            * Updates **by themselves**, see [the README](https://example.com)
+
+            ## New Contributors
+            * @someone made their first contribution in https://github.com/MasonKimball05/hop/pull/9
+
+            **Full Changelog**: https://github.com/MasonKimball05/hop/compare/v0.5.2...v0.6.0
+            """
+        #expect(Updates.changes(from: notes) == [
+            "Release: stop when signing secrets are only partly set",
+            "Updates by themselves, see the README",
+        ])
+    }
+
+    @Test func keepsPlainText() {
+        #expect(Updates.changes(from: "A fix for the launcher.\n- And another") == ["A fix for the launcher.", "And another"])
+        #expect(Updates.changes(from: "").isEmpty)
+    }
+}

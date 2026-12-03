@@ -103,9 +103,29 @@ struct SettingsView: View {
     @AppStorage("watchIdleMinutes") private var watchMinutes = 20
     @AppStorage("claudePath") private var claudePath = ""
     @AppStorage("notesFolder") private var notesFolder = ""
+    @AppStorage("reposFolder") private var reposFolder = ""
+    @AppStorage("homebaseURL") private var homebaseURL = ""
+    @AppStorage("jobTrackerURL") private var jobTrackerURL = ""
+    @AppStorage("shelfURL") private var shelfURL = ""
+    @AppStorage(Updater.checkKey) private var checkUpdates = true
+    @AppStorage(Updater.autoKey) private var autoUpdate = false
+    /// What's on this Mac and what's turned off, read when the window opens.
+    @State private var detected: Set<Integration> = []
+    @State private var off: Set<Integration> = []
+    @State private var showServers = false
+
+    private func isOn(_ integration: Integration) -> Bool { detected.contains(integration) && !off.contains(integration) }
+
+    private func reloadIntegrations() {
+        Integrations.refresh()
+        detected = Integrations.detected
+        off = Set(Integration.allCases.filter { UserDefaults.standard.bool(forKey: $0.offKey) })
+    }
 
     var body: some View {
         Form {
+            integrations
+
             Section("Ask Claude") {
                 Picker("Model", selection: $model) {
                     Text("Claude Code\u{2019}s default").tag("")
@@ -150,7 +170,47 @@ struct SettingsView: View {
                 Toggle("Watch terminals and IDEs for errors", isOn: errorHelper)
             }
 
-            if EclipseControl.isInstalled {
+            Section("Updates") {
+                if Build.isDev {
+                    LabeledContent("Version", value: Build.description)
+                    Text("Hop Dev doesn\u{2019}t update itself; run make dev to rebuild it from your checkout.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    LabeledContent("Version") {
+                        HStack {
+                            Text(Build.version).foregroundStyle(.secondary)
+                            Button("Check Now") { Task { await Updater.shared.check(userInitiated: true) } }
+                        }
+                    }
+                    Toggle("Check for updates every day", isOn: $checkUpdates)
+                    Toggle("Install updates automatically", isOn: $autoUpdate)
+                        .disabled(!checkUpdates)
+                    Text(autoUpdate && checkUpdates
+                         ? "New versions install and Hop relaunches when none of its windows are open."
+                         : "Hop asks before installing a new version.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Projects") {
+                LabeledContent("Folder") {
+                    HStack {
+                        Text(Repos.folderName)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Choose\u{2026}") { reposFolder = choose(directory: true) ?? reposFolder }
+                        if !reposFolder.isEmpty { Button("Use Default") { reposFolder = "" } }
+                    }
+                }
+                Text("Where \u{201C}repo \u{2026}\u{201D} and Repos look for git projects, one level down.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            if isOn(.eclipse) {
                 Section("Eclipse") {
                     Toggle("Show watched-page changes and new Live Folder items in the menu bar", isOn: eclipseUpdates)
                     Picker("Focus sessions switch Eclipse to", selection: $focusSpace) {
@@ -197,9 +257,63 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
+        // A set height that scrolls: sized to its content, it ran off the bottom of
+        // smaller screens once Integrations and Projects joined it.
+        .frame(width: 560, height: 680)
+        .onAppear(perform: reloadIntegrations)
+        // The window is kept and reused, so look again each time it comes forward.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if (note.object as? NSWindow)?.title == "Hop Settings" { reloadIntegrations() }
+        }
         .onDisappear { settings.stopRecording() }
+        .onChange(of: [homebaseURL, jobTrackerURL, shelfURL]) { reloadIntegrations() }
+    }
+
+    // MARK: Integrations
+
+    /// The other apps on this Mac that Hop works with, each with a switch. Those that
+    /// aren't here aren't offered; servers are set up under Self-hosted servers.
+    private var integrations: some View {
+        Section {
+            let here = Integration.allCases.filter(detected.contains)
+            if here.isEmpty {
+                Text("Hop works on its own. Apps it can also work with will show up here once they\u{2019}re installed.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(here, id: \.self) { integration in
+                Toggle(isOn: Binding(get: { !off.contains(integration) }, set: { on in
+                    UserDefaults.standard.set(!on, forKey: integration.offKey)
+                    if on { off.remove(integration) } else { off.insert(integration) }
+                })) {
+                    Text(integration.name)
+                    Text(integration.adds)
+                }
+            }
+            DisclosureGroup("Self-hosted servers", isExpanded: $showServers) {
+                serverField("homebase", text: $homebaseURL, example: "http://my-server:8090")
+                serverField("Job Tracker", text: $jobTrackerURL, example: "http://my-server:5206")
+                serverField("shelf library", text: $shelfURL, example: "http://my-server:8095")
+                Text("The library also needs Media Player on this Mac, for its sign-in and playback.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Integrations")
+        } footer: {
+            let missing = Integration.allCases.filter { !detected.contains($0) && $0.defaultsKey == nil }
+            if !missing.isEmpty {
+                Text("Hop can also work with \(ListFormatter.localizedString(byJoining: missing.map(\.name))) once installed.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func serverField(_ name: String, text: Binding<String>, example: String) -> some View {
+        TextField(name, text: text, prompt: Text(example))
+            .textContentType(.URL)
+            .autocorrectionDisabled()
     }
 
     private func choose(directory: Bool) -> String? {

@@ -11,12 +11,11 @@ struct AskView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            Rectangle().fill(.primary.opacity(0.08)).frame(height: 1)
             if model.showingHistory {
                 historyList
             } else {
                 transcript
-                Divider()
                 inputBar
             }
         }
@@ -42,7 +41,7 @@ struct AskView: View {
         HStack(spacing: 8) {
             // Room for the close button in the transparent title bar.
             Spacer().frame(width: 52)
-            Image(systemName: "sparkles").foregroundStyle(.orange)
+            IconTile(symbol: "sparkles", color: .orange, size: 20)
             Text("Ask Claude").font(.system(size: 13, weight: .semibold))
             if model.isWatching {
                 Label("Watching", systemImage: "eye.fill")
@@ -58,7 +57,7 @@ struct AskView: View {
                 Menu("Quiz Me") {
                     Button("On This Conversation") { model.startQuiz(.conversation) }
                         .disabled(!model.messages.contains { $0.role == .claude })
-                    if EclipseControl.isInstalled {
+                    if Integrations.isOn(.eclipse) {
                         Button("On the Page in Eclipse") { model.startQuiz(.page(url: nil, title: nil)) }
                     }
                     let notes = model.recentNotes
@@ -91,20 +90,20 @@ struct AskView: View {
             }
             .toggleStyle(.button)
             .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
+            .buttonStyle(.hoverGlass)
             .foregroundStyle(model.isTutoring ? Color.accentColor : .secondary)
             .help(model.isTutoring
                   ? "Tutor mode: Claude guides you and checks your work instead of giving answers. Click to turn off."
                   : "Tutor mode: guide and check my work instead of giving answers")
             Button("Past Conversations", systemImage: "clock.arrow.circlepath", action: model.toggleHistory)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.hoverGlass)
                 .foregroundStyle(model.showingHistory ? Color.accentColor : .secondary)
                 .help("Past conversations (\u{2318}Y)")
                 .keyboardShortcut("y", modifiers: .command)
             Button("New Chat", systemImage: "square.and.pencil", action: model.newChat)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.hoverGlass)
                 .help("Start over (\u{2318}N)")
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(model.messages.isEmpty)
@@ -142,7 +141,7 @@ struct AskView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(model.history) { past in
-                            VStack(alignment: .leading, spacing: 2) {
+                            HoverRow { VStack(alignment: .leading, spacing: 2) {
                                 Text(past.title).font(.system(size: 13)).lineLimit(1)
                                 Text("\(past.updated.formatted(.relative(presentation: .named))) \u{00B7} \(past.count) message\(past.count == 1 ? "" : "s")")
                                     .font(.system(size: 11))
@@ -150,8 +149,7 @@ struct AskView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
+                            .padding(.vertical, 6) }
                             .onTapGesture { model.openConversation(past.id) }
                             .contextMenu {
                                 Button("Open") { model.openConversation(past.id) }
@@ -213,18 +211,32 @@ struct AskView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Ask about whatever\u{2019}s on your screen.")
-                .font(.system(size: 14, weight: .medium))
-            Text("Each question sends a screenshot of the display under the mouse, without this window. Try \u{201C}how do I export this as a PDF?\u{201D} or \u{201C}what does this error mean?\u{201D}")
+        VStack(alignment: .leading, spacing: 10) {
+            IconTile(symbol: "sparkles", color: .orange, size: 40)
+                .shadow(color: .orange.opacity(0.3), radius: 8, y: 3)
+            Text("Ask about whatever\u{2019}s on your screen")
+                .font(.system(size: 16, weight: .semibold))
+            Text("Each question goes with a screenshot of the display under the mouse, without this window.")
                 .foregroundStyle(.secondary)
-            Text("Working through several questions? Turn on watching (the eye) and Claude follows along as your screen changes, without you sending each one.")
+            // Fills in the question only; nothing goes to Claude until Return.
+            FlowLayout(spacing: 6) {
+                ForEach(["How do I export this as a PDF?", "What does this error mean?", "Explain what I\u{2019}m looking at"], id: \.self) { idea in
+                    Button(idea) {
+                        model.draft = idea
+                        fieldFocused = true
+                    }
+                    .buttonStyle(.hoverGlass)
+                    .font(.system(size: 12))
+                    .background(.primary.opacity(0.06), in: .capsule)
+                }
+            }
+            Text("Working through several questions? Turn on watching (the eye) and Claude follows along as your screen changes.")
                 .foregroundStyle(.secondary)
             Text("\(Shortcuts.display(.ask)) shows and hides this window from anywhere.")
                 .foregroundStyle(.tertiary)
         }
         .font(.system(size: 13))
-        .padding(.top, 8)
+        .padding(.top, 12)
     }
 
     // MARK: Input
@@ -234,9 +246,13 @@ struct AskView: View {
             if let area = model.area { areaChip(area) }
             if let file = model.attachedText { fileChip(file) }
             inputRow
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
     }
 
     /// The area attached with Ask About Area, going with the next question.
@@ -253,7 +269,7 @@ struct AskView: View {
             Spacer()
             Button("Remove", systemImage: "xmark.circle.fill", action: model.removeArea)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.hoverGlass)
                 .foregroundStyle(.secondary)
         }
         .padding(6)
@@ -275,7 +291,7 @@ struct AskView: View {
             Spacer()
             Button("Remove", systemImage: "xmark.circle.fill", action: model.removeArea)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.hoverGlass)
                 .foregroundStyle(.secondary)
         }
         .padding(6)
@@ -307,34 +323,31 @@ struct AskView: View {
     }
 
     private var inputRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Toggle(isOn: $model.includeScreen) {
                 Image(systemName: model.includeScreen ? "camera.viewfinder" : "camera")
             }
             .toggleStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.hoverGlass)
             .help(model.includeScreen ? "Sending a screenshot with each question" : "Not sending screenshots")
             .disabled(model.isWatching)
-            .padding(.bottom, 3)
 
             Button(model.isWatching ? "Stop Watching" : "Watch Screen", systemImage: model.isWatching ? "eye.fill" : "eye",
                    action: model.toggleWatching)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.hoverGlass)
                 .foregroundStyle(model.isWatching ? Color.orange : .secondary)
                 .help(model.isWatching
                       ? "Watching: Claude gets a new screenshot whenever your screen changes. Click to stop."
                       : "Watch: send the screen by itself whenever it changes, for working through several questions")
-                .padding(.bottom, 3)
 
             Button(model.isListening ? "Stop and Send" : "Ask Out Loud", systemImage: model.isListening ? "mic.fill" : "mic",
                    action: model.toggleListening)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.hoverGlass)
                 .foregroundStyle(model.isListening ? Color.red : .secondary)
                 .symbolEffect(.pulse, isActive: model.isListening)
                 .help(model.isListening ? "Listening; click to send (or let go of \(Shortcuts.display(.talk)))" : "Ask out loud (or hold \(Shortcuts.display(.talk)) anywhere)")
-                .padding(.bottom, 3)
 
             TextField(model.isListening ? "Listening\u{2026}" : model.area != nil ? "Ask about this area\u{2026}" : model.messages.isEmpty ? "Ask about your screen\u{2026}" : "Follow up\u{2026}",
                       text: $model.draft, axis: .vertical)
@@ -348,12 +361,12 @@ struct AskView: View {
             if model.isRunning {
                 Button("Stop", systemImage: "stop.circle.fill", action: model.stop)
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.hoverGlass)
                     .font(.system(size: 18))
             } else {
                 Button("Send", systemImage: "arrow.up.circle.fill") { model.send() }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.hoverGlass)
                     .font(.system(size: 18))
                     .foregroundStyle(canSend ? Color.accentColor : .secondary)
                     .disabled(!canSend)
@@ -379,9 +392,10 @@ private struct MessageView: View {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(message.text)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(Color.accentColor.opacity(0.2), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     if message.withScreen {
                         Label("with screenshot", systemImage: "camera.viewfinder")
                             .font(.system(size: 11))
@@ -401,7 +415,7 @@ private struct MessageView: View {
                         Button("Paste into App", systemImage: "arrow.down.doc") { paste() }
                             .help("Paste this answer as plain text where you were typing (\(Shortcuts.display(.pasteAnswer)) pastes the latest answer from anywhere)")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.hoverGlass)
                     .labelStyle(.titleAndIcon)
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
@@ -493,5 +507,45 @@ private struct DeadlinesCard: View {
         guard let (date, hasTime) = Deadlines.date(item) else { return item.due }
         let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         return hasTime ? day + " \u{00B7} " + date.formatted(date: .omitted, time: .shortened) : day
+    }
+}
+
+/// Lays its children out in rows, wrapping to the next row when one is full, for the
+/// suggestion chips.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0,
+                      height: rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [(indices: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(indices: [Int], width: CGFloat, height: CGFloat)] = []
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            if let last = rows.last, last.width + spacing + size.width <= width {
+                rows[rows.count - 1].indices.append(index)
+                rows[rows.count - 1].width += spacing + size.width
+                rows[rows.count - 1].height = max(last.height, size.height)
+            } else {
+                rows.append(([index], size.width, size.height))
+            }
+        }
+        return rows
     }
 }

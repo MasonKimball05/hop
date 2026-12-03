@@ -128,6 +128,7 @@ final class LauncherModel {
     var findDeadlines: () -> Void = {}
     var explainError: () -> Void = {}
     var openSettings: () -> Void = {}
+    var showWelcome: () -> Void = {}
 
     // Feature state, used by the extensions.
     var apps: [AppEntry] = []
@@ -172,12 +173,12 @@ final class LauncherModel {
         case .search: "Search apps and commands, or calculate\u{2026}"
         case .clipboard: "Search clipboard history\u{2026}"
         case .snippets: "Search snippets, or type a name to save the clipboard\u{2026}"
-        case .homebase: "Filter desktop apps\u{2026}"
+        case .homebase: "Filter homebase\u{2019}s apps\u{2026}"
         case .homebaseApp, .repo, .port: "Choose an action\u{2026}"
         case .checkup: "Filter findings\u{2026}"
         case .repos: "Search repos\u{2026}"
         case .ports: "Filter by port or process\u{2026}"
-        case .library: "Search the desktop\u{2019}s media library\u{2026}"
+        case .library: "Search the media library\u{2026}"
         case .jobs: "Search your applications\u{2026}"
         case .daybook: "Filter today, or type \u{201C}task \u{2026}\u{201D} in the main search\u{2026}"
         }
@@ -191,7 +192,8 @@ final class LauncherModel {
         mode = .search
         query = ""
         loadQuicklinks()
-        loadEclipse()
+        Integrations.refresh()
+        if Integrations.isOn(.eclipse) { loadEclipse() } else { eclipse = nil; eclipseSaved = nil }
         refresh()
         // Pick up newly installed apps without slowing down the open itself.
         Task {
@@ -286,46 +288,58 @@ final class LauncherModel {
         let name: String
         let subtitle: String
         let symbol: String
+        /// The integration it needs; it's left out without it.
+        var needs: Integration?
         let run: @MainActor (LauncherModel) -> Void
     }
 
     var commands: [Command] {
-        [
+        allCommands.filter { $0.needs.map(Integrations.isOn) ?? true }
+    }
+
+    private var allCommands: [Command] {
+        let daybook = Integrations.isOn(.daybook)
+        return [
             Command(name: "Ask Claude", subtitle: "About what's on your screen; \(Shortcuts.display(.ask)) opens it from anywhere", symbol: "sparkles") { $0.ask(nil) },
-            Command(name: "Focus Timer", subtitle: "Type \u{201C}focus 45m calc\u{201D}: a countdown in the menu bar, logged to Daybook", symbol: "timer") { $0.query = "focus " },
-            Command(name: "Today\u{2019}s Brief", subtitle: "This morning\u{2019}s Daybook brief, right here", symbol: "sun.horizon") { $0.showBrief() },
+            Command(name: "Focus Timer", subtitle: "Type \u{201C}focus 45m calc\u{201D}: a countdown in the menu bar" + (daybook ? ", logged to Daybook" : ""), symbol: "timer") { $0.query = "focus " },
+            Command(name: "Today\u{2019}s Brief", subtitle: "This morning\u{2019}s Daybook brief, right here", symbol: "sun.horizon", needs: .daybook) { $0.showBrief() },
             Command(name: "Past Conversations", subtitle: "Search and reopen earlier Ask Claude conversations", symbol: "clock.arrow.circlepath") { $0.askHistory() },
             Command(name: "Quiz Me", subtitle: "Claude quizzes you on today\u{2019}s study notes, one question at a time", symbol: "questionmark.square.dashed") { $0.quiz() },
             Command(name: "Explain Selection", subtitle: "Claude explains the text selected in the app you were using; \(Shortcuts.display(.explain)) from anywhere", symbol: "text.magnifyingglass") { $0.explainSelection() },
             Command(name: "Ask About Area", subtitle: "Drag over part of the screen (an equation, a diagram) and ask Claude about it; \(Shortcuts.display(.askArea))", symbol: "rectangle.dashed.and.paperclip") { $0.askAboutArea() },
             Command(name: "Copy Text from Screen", subtitle: "Drag over anything (a PDF, a video, an image) and copy its text; \(Shortcuts.display(.copyText))", symbol: "text.viewfinder") { $0.copyTextFromScreen() },
             Command(name: "Explain Error", subtitle: "The error the error helper spotted in your terminal or IDE (turn it on in the menu bar)", symbol: "exclamationmark.bubble") { $0.hide(); $0.explainError() },
-            Command(name: "Eclipse Tabs", subtitle: "Switch to any tab in any Space: type \u{201C}tab canvas\u{201D}", symbol: "safari") { $0.query = "tab " },
-            Command(name: "Eclipse Spaces", subtitle: "Switch Eclipse to a Space: type \u{201C}space school\u{201D}", symbol: "square.stack.3d.up") { $0.query = "space " },
-            Command(name: "Ask About Eclipse Page", subtitle: "The page you\u{2019}re on in Eclipse, all of its text, attached to Ask Claude", symbol: "sparkles.rectangle.stack") { $0.hide(); $0.askAboutPage() },
-            Command(name: "Quiz Me on Eclipse Page", subtitle: "Claude quizzes you on the page you\u{2019}re reading in Eclipse", symbol: "questionmark.square.dashed") { $0.hide(); $0.quizOnPage() },
-            Command(name: "Eclipse Archive", subtitle: "Tabs Eclipse tidied away: type \u{201C}archive canvas\u{201D} to bring one back", symbol: "archivebox") { $0.query = "archive " },
-            Command(name: "Eclipse Notes", subtitle: "Search your Eclipse notes: type \u{201C}note essay\u{201D}", symbol: "note.text") { $0.query = "note " },
-            Command(name: "Eclipse History", subtitle: "Pages you\u{2019}ve visited in Eclipse: type \u{201C}h swift docs\u{201D}", symbol: "clock.arrow.circlepath") { $0.query = "h " },
-            Command(name: "Search Pages You\u{2019}ve Read", subtitle: "By what was on them, from Eclipse\u{2019}s index: type \u{201C}page diffie hellman\u{201D}", symbol: "text.page.badge.magnifyingglass") { $0.query = "page " },
+            Command(name: "Eclipse Tabs", subtitle: "Switch to any tab in any Space: type \u{201C}tab canvas\u{201D}", symbol: "safari", needs: .eclipse) { $0.query = "tab " },
+            Command(name: "Eclipse Spaces", subtitle: "Switch Eclipse to a Space: type \u{201C}space school\u{201D}", symbol: "square.stack.3d.up", needs: .eclipse) { $0.query = "space " },
+            Command(name: "Ask About Eclipse Page", subtitle: "The page you\u{2019}re on in Eclipse, all of its text, attached to Ask Claude", symbol: "sparkles.rectangle.stack", needs: .eclipse) { $0.hide(); $0.askAboutPage() },
+            Command(name: "Quiz Me on Eclipse Page", subtitle: "Claude quizzes you on the page you\u{2019}re reading in Eclipse", symbol: "questionmark.square.dashed", needs: .eclipse) { $0.hide(); $0.quizOnPage() },
+            Command(name: "Eclipse Archive", subtitle: "Tabs Eclipse tidied away: type \u{201C}archive canvas\u{201D} to bring one back", symbol: "archivebox", needs: .eclipse) { $0.query = "archive " },
+            Command(name: "Eclipse Notes", subtitle: "Search your Eclipse notes: type \u{201C}note essay\u{201D}", symbol: "note.text", needs: .eclipse) { $0.query = "note " },
+            Command(name: "Eclipse History", subtitle: "Pages you\u{2019}ve visited in Eclipse: type \u{201C}h swift docs\u{201D}", symbol: "clock.arrow.circlepath", needs: .eclipse) { $0.query = "h " },
+            Command(name: "Search Pages You\u{2019}ve Read", subtitle: "By what was on them, from Eclipse\u{2019}s index: type \u{201C}page diffie hellman\u{201D}", symbol: "text.page.badge.magnifyingglass", needs: .eclipse) { $0.query = "page " },
             Command(name: "Search Files", subtitle: "By name, from Spotlight: type \u{201C}f syllabus\u{201D}", symbol: "doc.text.magnifyingglass") { $0.query = "f " },
             Command(name: "Clipboard History", subtitle: "Search and paste recent copies", symbol: "doc.on.clipboard") { $0.enter(.clipboard) },
             Command(name: "Snippets", subtitle: "Saved text to paste, with {date} and {clipboard}", symbol: "text.quote") { $0.enter(.snippets) },
-            Command(name: "Repos", subtitle: "Projects in ~/projects/GitHub: open in the right IDE, terminal, GitHub", symbol: "folder.badge.gearshape") { $0.enter(.repos) },
+            Command(name: "Repos", subtitle: "Git projects in \(Repos.folderName): open in the right IDE, terminal, GitHub", symbol: "folder.badge.gearshape") { $0.enter(.repos) },
             Command(name: "Ports", subtitle: "What's listening on which port; quit it", symbol: "network") { $0.enter(.ports(0)) },
-            Command(name: "Library", subtitle: "Search the desktop's movies and music, play in Media Player", symbol: "film.stack") { $0.enter(.library) },
-            Command(name: "Jobs", subtitle: "Follow-ups due, Radar matches, and a search of your board", symbol: "briefcase") { $0.enter(.jobs) },
-            Command(name: "Add Job", subtitle: "Job Tracker's new-job form, with the link from the clipboard", symbol: "plus.rectangle.on.rectangle") { $0.addJobFromClipboard() },
-            Command(name: "Homebase", subtitle: "Apps on the desktop: status, start, stop, restart", symbol: "server.rack") { $0.enter(.homebase) },
-            Command(name: "Due Dates to Daybook", subtitle: "Claude reads the due dates on a syllabus or assignment page; check them, then add them as tasks", symbol: "calendar.badge.plus") { $0.findDeadlines() },
-            Command(name: "Daybook", subtitle: "Today's events, tasks due and countdowns; check tasks off", symbol: "calendar") { $0.enter(.daybook) },
-            Command(name: "Add Task", subtitle: "To Daybook: type \u{201C}task submit report friday 3pm\u{201D}", symbol: "checklist") { $0.query = "task " },
-            Command(name: "Log Activity", subtitle: "Time spent, to Daybook: type \u{201C}log study 10-11pm\u{201D}", symbol: "clock.badge.checkmark") { $0.query = "log " },
-            Command(name: "Time Recap", subtitle: "This week in Daybook: free time, coding, logged", symbol: "chart.bar") {
+            Command(name: "Library", subtitle: "Search the desktop's movies and music, play in Media Player", symbol: "film.stack", needs: .library) { $0.enter(.library) },
+            Command(name: "Jobs", subtitle: "Follow-ups due, Radar matches, and a search of your board", symbol: "briefcase", needs: .jobTracker) { $0.enter(.jobs) },
+            Command(name: "Add Job", subtitle: "Job Tracker's new-job form, with the link from the clipboard", symbol: "plus.rectangle.on.rectangle", needs: .jobTracker) { $0.addJobFromClipboard() },
+            Command(name: "Homebase", subtitle: "The apps homebase runs: status, start, stop, restart", symbol: "server.rack", needs: .homebase) { $0.enter(.homebase) },
+            Command(name: "Due Dates to Daybook", subtitle: "Claude reads the due dates on a syllabus or assignment page; check them, then add them as tasks", symbol: "calendar.badge.plus", needs: .daybook) { $0.findDeadlines() },
+            Command(name: "Daybook", subtitle: "Today's events, tasks due and countdowns; check tasks off", symbol: "calendar", needs: .daybook) { $0.enter(.daybook) },
+            Command(name: "Add Task", subtitle: "To Daybook: type \u{201C}task submit report friday 3pm\u{201D}", symbol: "checklist", needs: .daybook) { $0.query = "task " },
+            Command(name: "Log Activity", subtitle: "Time spent, to Daybook: type \u{201C}log study 10-11pm\u{201D}", symbol: "clock.badge.checkmark", needs: .daybook) { $0.query = "log " },
+            Command(name: "Time Recap", subtitle: "This week in Daybook: free time, coding, logged", symbol: "chart.bar", needs: .daybook) {
                 $0.sendToDaybook(Daybook.showLink("time"), activate: true)
             },
             Command(name: "Check Site", subtitle: "Grade a site's HTTPS and headers: type \u{201C}check example.com\u{201D}", symbol: "checkmark.shield") { $0.query = "check " },
-            Command(name: "Hop Settings", subtitle: "Shortcuts, Claude\u{2019}s model, memory, notes folder, the error helper", symbol: "gearshape") { $0.openSettings() },
+            Command(name: "Hop Settings", subtitle: "Integrations, shortcuts, Claude\u{2019}s model, notes and projects folders", symbol: "gearshape") { $0.openSettings() },
+            Command(name: "Check for Updates", subtitle: "Hop \(Build.version); installs a newer version if there is one", symbol: "arrow.down.circle") {
+                $0.hide()
+                Task { await Updater.shared.check(userInitiated: true) }
+            },
+            Command(name: "Welcome to Hop", subtitle: "What Hop needs, what it found, and a few things to try", symbol: "hand.wave") { $0.showWelcome() },
             Command(name: "Edit Quicklinks", subtitle: "Bookmarks and search keywords (quicklinks.json)", symbol: "link") { $0.editConfig("quicklinks.json") },
             Command(name: "Edit Snippets", subtitle: "snippets.json, for longer edits", symbol: "square.and.pencil") { $0.editConfig(Snippets.fileName) },
         ]
@@ -366,17 +380,18 @@ final class LauncherModel {
         let text = query.trimmingCharacters(in: .whitespaces)
         var out: [Row] = []
 
-        if let question = ClaudeCLI.question(fromCommand: text) {
+        if let question = question(in: text) {
             out.append(Row(id: "ask", title: "Ask Claude: \u{201C}\(question)\u{201D}", subtitle: "Sends a screenshot of your screen with the question",
                            icon: .symbol("sparkles", .systemOrange), actionName: "Ask") { [unowned self] in ask(question) })
         }
-        if let row = daybookCommandRow(for: text) {
+        let daybook = Integrations.isOn(.daybook)
+        if daybook, let row = daybookCommandRow(for: text) {
             out.append(row)
         }
         if let focus = Focus.command(text) {
             let what = focus.label.map { " on \($0)" } ?? ""
             out.append(Row(id: "focus-start", title: "Focus\(what) for \(Focus.length(focus.minutes))",
-                           subtitle: "Counts down in the menu bar, then logs the time to Daybook",
+                           subtitle: daybook ? "Counts down in the menu bar, then logs the time to Daybook" : "Counts down in the menu bar, with a chime at the end",
                            icon: .symbol("timer", .systemOrange), actionName: "Start") { [unowned self] in
                 startFocus(focus.minutes, focus.label)
                 hide()
@@ -385,15 +400,15 @@ final class LauncherModel {
         if text.isEmpty, let running = focusStatus() {
             let what = running.label.map { " on \($0)" } ?? ""
             out.append(Row(id: "focus-running", title: "Focus\(what): \(Focus.clock(running.remaining)) left",
-                           subtitle: "Return ends it now and logs the time; \u{2318}K to cancel instead",
-                           icon: .symbol("timer", .systemOrange), actionName: "End and Log",
+                           subtitle: daybook ? "Return ends it now and logs the time; \u{2318}K to cancel instead" : "Return ends it now",
+                           icon: .symbol("timer", .systemOrange), actionName: daybook ? "End and Log" : "End",
                            action: { [unowned self] in endFocus(); hide() },
-                           actions: [RowAction(title: "Cancel Without Logging", symbol: "xmark.circle") { [unowned self] in
+                           actions: [RowAction(title: daybook ? "Cancel Without Logging" : "Cancel", symbol: "xmark.circle") { [unowned self] in
                                cancelFocus()
                                hide()
                            }]))
         }
-        if text.isEmpty, let next = nextEventRow() {
+        if daybook, text.isEmpty, let next = nextEventRow() {
             out.append(next)
         }
         if let site = CheckupClient.site(fromCommand: text) {
@@ -411,7 +426,7 @@ final class LauncherModel {
             if repos.isEmpty { repos = Repos.scan() }
             out += repoRows(matching: repoQuery).prefix(8)
         }
-        if let title = Self.libraryQuery(text) {
+        if Integrations.isOn(.library), let title = Self.libraryQuery(text) {
             out += libraryRows(for: title, limit: 8)
         }
         out += translationRows(for: text)
@@ -528,5 +543,15 @@ final class LauncherModel {
         if seconds < 3600 { return "\(seconds / 60) min ago" }
         if seconds < 86400 { return "\(seconds / 3600) h ago" }
         return "\(seconds / 86400) d ago"
+    }
+}
+
+extension LauncherModel {
+    /// The question Return would send to Claude for this text, if any. "Ask Claude" or
+    /// "ask about area" is still a command's name being typed, so Return runs that
+    /// command; it's a question once it goes past every name.
+    func question(in text: String) -> String? {
+        let namingCommand = commands.contains { $0.name.lowercased().hasPrefix(text.lowercased()) }
+        return namingCommand ? nil : ClaudeCLI.question(fromCommand: text)
     }
 }

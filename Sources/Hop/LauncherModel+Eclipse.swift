@@ -28,7 +28,7 @@ extension LauncherModel {
     /// The Space a focus session moves Eclipse to, and the one to return to; nil when
     /// Eclipse isn't running (a timer doesn't open the browser) or there's none to use.
     func focusSpace(for label: String?) -> (name: String, returnTo: String?)? {
-        guard EclipseControl.isRunning, let session = eclipseSession,
+        guard Integrations.isOn(.eclipse), EclipseControl.isRunning, let session = eclipseSession,
               let name = Eclipse.focusSpace(label: label, setting: UserDefaults.standard.string(forKey: "focusSpace") ?? "",
                                             spaces: session.spaces) else { return nil }
         return (name, session.activeSpace == name ? nil : session.activeSpace)

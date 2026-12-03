@@ -78,6 +78,12 @@ final class EclipseWatcher {
     }
 
     private func check() {
+        // Eclipse uninstalled, or turned off in Settings ▸ Integrations: no news.
+        guard Integrations.isOn(.eclipse) else {
+            saved = nil
+            if !updates.isEmpty { updates = [] }
+            return
+        }
         let file = Eclipse.folder.appending(path: "session.json")
         guard let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
               date != saved else { return }

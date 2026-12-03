@@ -19,7 +19,9 @@ final class LauncherPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // No window shadow: macOS traces it as a rectangle around the glass, which shows
+        // as square corners behind the rounded panel. The glass's own rim edges it.
+        hasShadow = false
         hidesOnDeactivate = false
         animationBehavior = .utilityWindow
 
@@ -47,5 +49,19 @@ final class LauncherPanel: NSPanel {
             setFrameOrigin(origin)
         }
         makeKeyAndOrderFront(nil)
+        stopBounce(in: contentView)
+    }
+
+    /// No rubber band past the ends of the results: inside the panel it read as the
+    /// list jumping back. SwiftUI has no setting for it on the Mac
+    /// (`scrollBounceBehavior` only stops it for content that fits), so this sets it on
+    /// the scroll view underneath, each time the panel opens.
+    private func stopBounce(in view: NSView?) {
+        guard let view else { return }
+        if let scrollView = view as? NSScrollView {
+            scrollView.verticalScrollElasticity = .none
+            scrollView.horizontalScrollElasticity = .none
+        }
+        view.subviews.forEach(stopBounce)
     }
 }
