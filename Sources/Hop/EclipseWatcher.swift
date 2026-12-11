@@ -109,7 +109,8 @@ final class EclipseWatcher {
                           detail: watch.summary.isEmpty ? "Changed \(LauncherModel.relative(changed))" : watch.summary,
                           url: watch.url, changed: changed, items: [])
         }
-        let folders = session.liveFolders.compactMap { folder -> Update? in
+        // The same feed pinned in several Spaces is one piece of news, not one per Space.
+        let folders = Eclipse.mergedByFeed(session.liveFolders).compactMap { folder -> Update? in
             let new = folder.new.filter { !opened.contains($0.url) }
             guard let first = new.first else { return nil }
             return Update(id: "folder:" + folder.id, kind: .folder, title: "\(new.count) new in \(folder.name)",

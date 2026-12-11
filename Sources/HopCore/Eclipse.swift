@@ -61,12 +61,38 @@ public enum Eclipse {
         public let id: String
         public let name: String
         public let space: String?
+        /// What it follows (its kind, query, address...), the same for copies of one
+        /// feed in several Spaces.
+        public var feed: String = ""
         public let new: [Item]
 
         public struct Item: Equatable, Sendable {
             public let title: String
             public let url: String
         }
+    }
+
+    /// One per feed: copies of the same Live Folder (same name, same feed), pinned in
+    /// several Spaces, become one, with their unread items combined and each listed
+    /// once. Order is kept: the first copy's place, then items as first seen.
+    public static func mergedByFeed(_ folders: [LiveFolder]) -> [LiveFolder] {
+        var order: [String] = []
+        var merged: [String: LiveFolder] = [:]
+        for folder in folders {
+            let key = folder.name + "\u{0}" + folder.feed
+            guard let existing = merged[key] else {
+                order.append(key)
+                var unique: [LiveFolder.Item] = []
+                for item in folder.new where !unique.contains(where: { $0.url == item.url }) { unique.append(item) }
+                merged[key] = LiveFolder(id: folder.id, name: folder.name, space: folder.space, feed: folder.feed, new: unique)
+                continue
+            }
+            var items = existing.new
+            for item in folder.new where !items.contains(where: { $0.url == item.url }) { items.append(item) }
+            merged[key] = LiveFolder(id: existing.id, name: existing.name, space: existing.space == folder.space ? existing.space : nil,
+                                     feed: existing.feed, new: items)
+        }
+        return order.compactMap { merged[$0] }
     }
 
     /// A page Eclipse checks for changes ("Watch for Changes…").
@@ -163,8 +189,11 @@ public enum Eclipse {
         }
         // Before its first refresh, Eclipse counts everything already there as seen.
         if live["refreshed"] != nil { walk(folder["children"]) }
+        // Everything that says what it follows, not its reading state.
+        let feed = live.filter { !["seen", "refreshed", "named"].contains($0.key) }
+            .map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "&")
         return LiveFolder(id: folder["id"] as? String ?? UUID().uuidString, name: folder["name"] as? String ?? "Live Folder",
-                          space: space, new: new)
+                          space: space, feed: feed, new: new)
     }
 
     private static func date(_ value: Any?) -> Date? {
