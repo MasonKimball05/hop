@@ -13,18 +13,37 @@ extension LauncherModel {
             out.append(RowAction(title: row.actionName, symbol: "return", run: action))
         }
         out += row.actions
-        if let delete = row.delete {
-            out.append(RowAction(title: "Delete", symbol: "trash") { [unowned self] in
-                delete()
-                refresh()
-            })
+        if row.delete != nil {
+            out.append(RowAction(title: "Delete", symbol: "trash") { [unowned self] in deleteSelected() })
         }
+        if Pins.canPin(row.id) { out += [pinAction(row)] + bindingActions(row) }
         return out
+    }
+
+    /// ⌘K ▸ Pin to Menu Bar (or Unpin): puts the result at the top of Hop's menu.
+    private func pinAction(_ row: Row) -> RowAction {
+        var pins = Pins.load()
+        if pins.contains(row.id) {
+            return RowAction(title: "Unpin from Menu Bar", symbol: "pin.slash") { [unowned self] in
+                pins.unpin(row.id)
+                pins.save()
+                closeActions()
+                Toast.show("Unpinned \u{201C}\(row.title)\u{201D}", symbol: "pin.slash")
+            }
+        }
+        return RowAction(title: "Pin to Menu Bar", symbol: "pin") { [unowned self] in
+            closeActions()
+            guard pins.pin(row.id) else {
+                return Toast.show("The menu holds \(Pins.limit) pins; unpin one first", symbol: "pin")
+            }
+            pins.save()
+            Toast.show("Pinned \u{201C}\(row.title)\u{201D} to the menu bar", symbol: "pin.fill")
+        }
     }
 
     func toggleActions() {
         guard !actionsShown else { return closeActions() }
-        guard selectedActions.count > 1 else { return }
+        guard !selectedActions.isEmpty else { return }
         actionSelection = 0
         actionsShown = true
     }
@@ -44,6 +63,8 @@ extension LauncherModel {
         let index = index ?? actionSelection
         guard actions.indices.contains(index) else { return }
         closeActions()
+        actedAt = .now
+        rememberSearch()
         if index == 0, let row = selectedRow, let key = usageKey(row) { record(key) }
         actions[index].run()
     }
@@ -135,7 +156,7 @@ extension LauncherModel {
             let folder = url.deletingLastPathComponent().path.replacingOccurrences(of: home, with: "~")
             return Row(id: "file:" + hit.path, title: hit.name, subtitle: folder, icon: .app(url),
                        accessory: hit.lastUsed.map(Self.relative), actionName: "Open",
-                       action: { [unowned self] in open(url) }, actions: fileActions(url))
+                       action: { [unowned self] in open(url) }, actions: fileActions(url), copyText: hit.path, fileURL: url)
         }
     }
 }

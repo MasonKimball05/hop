@@ -8,6 +8,11 @@ struct LauncherView: View {
     @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
     private var theme: Theme { Theme(rawValue: themeName) ?? .standard }
     @AppStorage(Glassiness.key) private var solidity = 0.0
+    /// Watched so the custom theme's colours show as soon as they change.
+    @AppStorage(Theme.customKey) private var customTheme = ""
+    /// "single" (the default) opens a result with one click; "double" selects it with
+    /// one and opens it with two.
+    @AppStorage(LauncherModel.clickKey) private var clickToOpen = "single"
     @State private var hoveredAction: Int?
     /// Hover shows only once the mouse has really moved since the panel opened or the
     /// keyboard was last used. The panel opens wherever the pointer happens to rest, and
@@ -94,6 +99,8 @@ struct LauncherView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 22))
                 .focused($fieldFocused)
+                .accessibilityLabel(model.mode.title.map { "Search \($0)" } ?? "Search Hop")
+                .accessibilityHint("Up and Down Arrow choose a result, Return opens it, Command-K shows more actions, Escape goes back")
                 // With ⌘K open, the arrows, Return and Escape work its list.
                 .onKeyPress(.upArrow) { model.actionsShown ? model.moveActionSelection(-1) : model.moveSelection(-1); return .handled }
                 .onKeyPress(.downArrow) { model.actionsShown ? model.moveActionSelection(1) : model.moveSelection(1); return .handled }
@@ -128,9 +135,15 @@ struct LauncherView: View {
                 // jump at the ends. The lists are short enough to lay out in full.
                 VStack(spacing: 2) {
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                        RowView(row: row, selected: index == model.selection, hoverShown: pointerMoved, icon: icon(for: row))
+                        RowView(row: row, selected: index == model.selection, hoverShown: pointerMoved, icon: icon(for: row),
+                                number: model.commandHeld && index < 9 && row.action != nil ? index + 1 : nil)
                             .id(row.id)
-                            .onTapGesture {
+                            .fileDrag(row.fileURL)
+                            .rowClicks(double: clickToOpen == "double") { opens in
+                                model.selection = index
+                                if opens { model.performSelected() }
+                            }
+                            .accessibilityAction {
                                 model.selection = index
                                 model.performSelected()
                             }
@@ -141,6 +154,13 @@ struct LauncherView: View {
             .scrollIndicators(.never)
             .onChange(of: model.selection) {
                 if let row = model.selectedRow { proxy.scrollTo(row.id) }
+            }
+            // Focus stays in the search field, so say which result is selected (and the
+            // top one as results change) for VoiceOver.
+            .onChange(of: model.selectedRow?.id) {
+                guard let row = model.selectedRow else { return }
+                let position = model.rows.count > 1 ? ", \(model.selection + 1) of \(model.rows.count)" : ""
+                VoiceOver.announce(RowView.spoken(row) + position)
             }
         }
     }
@@ -208,6 +228,9 @@ struct LauncherView: View {
             if let action = model.selectedRow?.actionName, !action.isEmpty {
                 Key(text: action, key: "\u{21A9}")
             }
+            if let second = model.secondaryAction {
+                Key(text: second.title, key: "\u{2318}\u{21A9}")
+            }
             if model.selectedRow?.delete != nil {
                 Key(text: "Delete", key: "\u{2318}\u{232B}")
             }
@@ -228,7 +251,11 @@ struct LauncherView: View {
 
     private var hint: String {
         switch model.mode {
-        case .search: "Try \u{201C}f syllabus\u{201D}, \u{201C}5 km in mi\u{201D}, \u{201C}ask how do I export this\u{201D} or \u{201C}g swift actors\u{201D}"
+        case .search: "Try \u{201C}f syllabus\u{201D} or \u{201C}5 km in mi\u{201D} \u{00B7} \u{2318}/ for every key"
+        case .keys: "Hop\u{2019}s own shortcuts change in Settings \u{25B8} Shortcuts"
+        case .setAlias: "Aliases, quick keys and shortcuts are listed in Settings \u{25B8} Launcher"
+        case .setQuickKey: "Delete removes it \u{00B7} Escape cancels"
+        case .setShortcut: "Delete removes it \u{00B7} Escape cancels"
         case .clipboard: "Kept in memory only, never saved to disk"
         case .snippets: "{date}, {time} and {clipboard} fill in when pasted"
         case .homebase, .homebaseApp: "Talking to homebase at \(Self.host("homebaseURL"))"
@@ -249,6 +276,8 @@ private struct RowView: View {
     /// Whether hover shows at all (only once the pointer has really moved).
     let hoverShown: Bool
     let icon: NSImage?
+    /// While ⌘ is held, the first nine rows show the number that runs them.
+    var number: Int?
     @Environment(\.theme) private var theme
     /// Each row tracks its own hover, so the pointer crossing rows (as they scroll
     /// under it) redraws those two rows, not the whole list.
@@ -270,7 +299,7 @@ private struct RowView: View {
                 }
             }
             Spacer(minLength: 8)
-            if let accessory = row.accessory {
+            if let accessory = number.map({ "\u{2318}\($0)" }) ?? row.accessory {
                 Text(accessory)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -284,6 +313,16 @@ private struct RowView: View {
         .rowHighlight(selected: selected, hovered: hoverShown && hovered)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
+        // One element for VoiceOver: its title, subtitle and kind, and what Return does.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(row))
+        .accessibilityHint(row.actionName)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// What VoiceOver says for a row.
+    static func spoken(_ row: LauncherModel.Row) -> String {
+        [row.title, row.subtitle, row.accessory].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder private var iconView: some View {
@@ -293,6 +332,28 @@ private struct RowView: View {
         case .symbol(let name, let color):
             // A tile like an app icon's, so commands sit as clearly as apps beside them.
             IconTile(symbol: name, color: color.map { Color(nsColor: $0) } ?? theme.tile, size: 28)
+        }
+    }
+}
+
+extension View {
+    /// One click opens; or, with `double`, one click selects (straight away, not after
+    /// waiting to see if a second follows) and two open.
+    @ViewBuilder func rowClicks(double: Bool, _ clicked: @escaping (_ opens: Bool) -> Void) -> some View {
+        if double {
+            onTapGesture(count: 2) { clicked(true) }
+                .simultaneousGesture(TapGesture().onEnded { clicked(false) })
+        } else {
+            onTapGesture { clicked(true) }
+        }
+    }
+
+    /// Lets a file or app row be dragged out, into Finder, Mail or a chat.
+    @ViewBuilder func fileDrag(_ url: URL?) -> some View {
+        if let url {
+            onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider(object: url as NSURL) }
+        } else {
+            self
         }
     }
 }

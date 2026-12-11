@@ -11,7 +11,8 @@ enum ExtensionStore {
         case off, on, changed
     }
 
-    private static let key = "extensions.enabled"
+    static let enabledKey = "extensions.enabled"
+    private static var key: String { enabledKey }
 
     /// Where they're read from; tests point it elsewhere.
     static var folder = Extensions.folder
@@ -23,6 +24,7 @@ enum ExtensionStore {
     static func reload() {
         all = Extensions.scan(folder)
         fingerprints = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.fingerprint) })
+        updateCommands()
     }
 
     private static var enabled: [String: String] {
@@ -44,15 +46,20 @@ enum ExtensionStore {
         } else {
             enabled[ext.id] = nil
         }
+        updateCommands()
     }
 
     static func turnOff(id: String) {
         enabled[id] = nil
+        updateCommands()
     }
 
-    /// The commands of every extension that's on, in name order.
-    static var commands: [ExtensionCommand] {
-        all.filter { status($0) == .on }.flatMap(\.commands)
+    /// The commands of every extension that's on, in name order. Worked out when the
+    /// list is read or changed, not on every keystroke.
+    private(set) static var commands: [ExtensionCommand] = []
+
+    private static func updateCommands() {
+        commands = all.filter { status($0) == .on }.flatMap(\.commands)
     }
 
     static func ext(id: String) -> HopExtension? { all.first { $0.id == id } }

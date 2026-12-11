@@ -35,7 +35,7 @@ final class ClaudeProcess {
         self.model = model
         self.tutor = tutor
         guard let claude = executable ?? ClaudeCLI.locate(override: UserDefaults.standard.string(forKey: "claudePath")) else {
-            throw Failure(message: "Couldn\u{2019}t find Claude Code, which Ask Claude runs through. Install it (`brew install --cask claude-code`) and run `claude` once to sign in, or point Hop at it in Settings \u{25B8} Ask Claude \u{25B8} Claude Code. Welcome to Hop (in the menu bar) walks through it.")
+            throw Failure(message: "Couldn\u{2019}t find Claude Code, which Ask Claude runs through. Install it (claude.com/claude-code, or `brew install --cask claude-code` with Homebrew) and run `claude` once to sign in, or point Hop at it in Settings \u{25B8} Ask Claude \u{25B8} Claude Code. Welcome to Hop (in the menu bar) walks through it.")
         }
         process.executableURL = claude
         process.arguments = arguments

@@ -8,6 +8,8 @@ public struct ClipboardHistory: Sendable {
         public let id: UUID
         public let text: String
         public let copiedAt: Date
+        /// Pinned clips stay at the top and never age out (still only until Hop quits).
+        public var pinned = false
     }
 
     public private(set) var entries: [Entry] = []
@@ -21,27 +23,42 @@ public struct ClipboardHistory: Sendable {
     }
 
     /// Adds a copy. Copying something already in the list moves it to the top
-    /// instead of adding it twice.
+    /// instead of adding it twice (keeping its pin). Past the limit, the oldest
+    /// unpinned clip goes.
     public mutating func add(_ text: String, at date: Date = .now) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= maxLength else { return }
+        let wasPinned = entries.contains { $0.text == text && $0.pinned }
         entries.removeAll { $0.text == text }
-        entries.insert(Entry(id: UUID(), text: text, copiedAt: date), at: 0)
-        if entries.count > limit { entries.removeLast(entries.count - limit) }
+        entries.insert(Entry(id: UUID(), text: text, copiedAt: date, pinned: wasPinned), at: 0)
+        while entries.count > limit, let oldest = entries.lastIndex(where: { !$0.pinned }) { entries.remove(at: oldest) }
+    }
+
+    /// Puts back an entry that was removed, where it was.
+    public mutating func restore(_ entry: Entry, at index: Int) {
+        guard !entries.contains(where: { $0.id == entry.id }) else { return }
+        entries.insert(entry, at: min(max(index, 0), entries.count))
+    }
+
+    public mutating func setPinned(_ id: UUID, _ pinned: Bool) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].pinned = pinned
     }
 
     public mutating func remove(_ id: UUID) {
         entries.removeAll { $0.id == id }
     }
 
-    public mutating func clear() {
-        entries.removeAll()
+    /// Clears the history, except pinned clips unless `pinnedToo`.
+    public mutating func clear(pinnedToo: Bool = false) {
+        entries.removeAll { pinnedToo || !$0.pinned }
     }
 
-    /// Entries containing every word of the query, newest first.
+    /// Entries containing every word of the query: pinned first, then newest first.
     public func search(_ query: String) -> [Entry] {
         let words = query.lowercased().split(separator: " ")
-        guard !words.isEmpty else { return entries }
-        return entries.filter { entry in
+        let ordered = entries.filter(\.pinned) + entries.filter { !$0.pinned }
+        guard !words.isEmpty else { return ordered }
+        return ordered.filter { entry in
             let text = entry.text.lowercased()
             return words.allSatisfy { text.contains($0) }
         }

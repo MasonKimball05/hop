@@ -21,8 +21,35 @@ Developer ID team as the running one; a copy without a Developer ID, or one that
 write to its folder, is sent to the release page instead. Check for Updates is in the
 menu bar and the launcher.
 
+**Settings ▸ General ▸ Backup** exports your settings, shortcuts, quicklinks, snippets and
+extensions to one `.hopsettings` file for a new Mac (not clipboard history or Claude
+conversations). Importing one says what it replaces and which servers it points Hop
+at, keeps the old files in Application Support, and brings extensions in turned off.
+
+**Something wrong?** Report a Problem (menu bar, or Settings ▸ General) opens a GitHub issue
+with Hop's and your Mac's versions filled in, and shows Hop's log
+(`~/Library/Logs/Hop/Hop.log`) to attach if you want to. The log records what Hop did
+and what failed, never your questions, clipboard, selections or pages. If Hop quit
+unexpectedly, it offers to report that the next time it opens.
+
 - **Find files** (`f syllabus`): by name, anywhere in your home folder, from Spotlight's
   index. Recently used files first; dependency folders (node_modules, vendor, .git…) left out.
+- **Pin to the menu bar**: ⌘K ▸ Pin to Menu Bar on an app, command, window layout,
+  quicklink, snippet or extension command puts it at the top of Hop's menu bar menu, one
+  click away. Hold ⌥ in the menu to unpin.
+- **Your own ways in**: ⌘K on one of those also gives it an **alias** to type ("ff" for
+  Firefox), a **quick key** (⌥ and a letter while the launcher is open, so ⌥Space then C
+  without letting go of ⌥) or a **shortcut** that works from any app. Settings ▸ Launcher
+  lists them all, and puts the pins in order.
+- **⌘1–⌘9** run the first nine results (hold ⌘ to see which is which); **Tab** fills in
+  the selected one. Closed the launcher by accident? Opening it within 30 seconds picks up
+  where you were.
+- **⌘C** copies the selected result's answer, path, link or text; **⌘↩** does its second
+  action (Show in Finder, Copy); **↑** in an empty field brings back your last search;
+  **⌘Z** right after ⌘⌫ puts a clip or snippet back. **⌘/** lists every key. Drag a file
+  or app out of the list into Finder, Mail or a chat. Typos are forgiven ("sfaari").
+- **Open on** (Settings ▸ Launcher): the display you're working on, or the one with the
+  pointer.
 - **⌘K on any result** for everything else it can do: Show in Finder, Copy Path, Copy
   File, Quit or Force Quit an app, open a repo in its IDE, terminal or GitHub, and **ask
   Claude about a file**. On clipboard entries and snippets, ⌘K has Claude **fix the
@@ -95,7 +122,9 @@ menu bar and the launcher.
   `30 days from now`, `unix`, or paste a Unix timestamp.
 - **Translate** on-device with Apple's Translation framework: `de good morning`, `en guten Morgen`.
 - **Clipboard history**: search recent copies and paste one. Kept in memory only, and
-  anything a password manager marks as secret is never recorded.
+  anything a password manager marks as secret is never recorded. ⌘K ▸ Pin Clip keeps one
+  at the top until Hop quits (still never written to disk). **Paste as Plain Text** pastes
+  what you copied without its fonts, colours and links.
 - **Snippets**: saved text with `{date}`, `{time}` and `{clipboard}` placeholders. In
   Snippets, type a name and press Return to save what's on the clipboard.
 - **Repos** (`repo hop`): the git projects in your projects folder (found by itself, or

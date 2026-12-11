@@ -18,6 +18,11 @@ final class SettingsModel {
     @ObservationIgnored var pauseShortcuts: () -> Void = {}
     @ObservationIgnored private var monitor: Any?
 
+    /// Set by the app delegate: results' titles by key, and what to do after a
+    /// result's shortcut is removed.
+    var titles: ([String]) -> [String: String] = { _ in [:] }
+    var bindingsChanged: () -> Void = {}
+
     func startRecording(_ action: ShortcutAction) {
         stopRecording()
         recording = action
@@ -80,7 +85,23 @@ final class SettingsModel {
             recordingMessage = "\(shortcut.display) is already \(other.title)."
             return
         }
+        if Bindings.load().shortcuts.values.contains(shortcut) {
+            recordingMessage = "\(shortcut.display) already runs one of your results (Settings \u{25B8} Launcher)."
+            return
+        }
         set(action, to: shortcut)
+    }
+
+    /// Sets a shortcut without recording it (setup's "Use ⌘Space for Hop"), unless
+    /// another of Hop's actions already has it.
+    func assign(_ action: ShortcutAction, _ shortcut: Shortcut) {
+        if let other = shortcuts.first(where: { $0.key != action && $0.value == shortcut })?.key {
+            recordingMessage = "\(shortcut.display) is already \(other.title)."
+            return
+        }
+        shortcuts[action] = .some(shortcut)
+        Shortcuts.save(shortcuts)
+        taken = applyShortcuts()
     }
 
     private func set(_ action: ShortcutAction, to shortcut: Shortcut?) {
@@ -90,7 +111,39 @@ final class SettingsModel {
     }
 }
 
+/// The tabs along the top of Settings.
+enum SettingsPage: String, CaseIterable {
+    case general, launcher, shortcuts, ask, integrations, extensions
+
+    static let windowID = NSUserInterfaceItemIdentifier("settings")
+    /// The tab showing, kept between openings.
+    static let defaultsKey = "settings.tab"
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .launcher: "Launcher"
+        case .shortcuts: "Shortcuts"
+        case .ask: "Ask Claude"
+        case .integrations: "Integrations"
+        case .extensions: "Extensions"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .launcher: "magnifyingglass"
+        case .shortcuts: "keyboard"
+        case .ask: "sparkles"
+        case .integrations: "square.grid.2x2"
+        case .extensions: "puzzlepiece.extension"
+        }
+    }
+}
+
 struct SettingsView: View {
+    let page: SettingsPage
     @Bindable var settings: SettingsModel
     @Bindable var ask: AskModel
     let errorHelper: Binding<Bool>
@@ -109,6 +162,10 @@ struct SettingsView: View {
     @AppStorage("shelfURL") private var shelfURL = ""
     @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
     @AppStorage(Glassiness.key) private var solidity = 0.0
+    /// The custom theme's colours; read here so the window redraws as they change.
+    @AppStorage(Theme.customKey) private var customTheme = ""
+    @AppStorage(CustomPresets.activeKey) private var activePreset = ""
+    @State private var presets: [CustomPreset] = CustomPresets.load()
     @AppStorage(Updater.checkKey) private var checkUpdates = true
     @AppStorage(Updater.autoKey) private var autoUpdate = false
     /// What's on this Mac and what's turned off, read when the window opens.
@@ -117,6 +174,62 @@ struct SettingsView: View {
     @State private var showServers = false
     @State private var extensions: [HopExtension] = []
     @State private var extensionStatus: [String: ExtensionStore.Status] = [:]
+
+    private var currentTheme: Theme { Theme(rawValue: themeName) ?? .standard }
+
+    /// One of the custom theme's colours, saved as it's picked.
+    private func customColor(_ part: WritableKeyPath<CustomTheme, Color>) -> Binding<Color> {
+        Binding(get: { CustomTheme.current[keyPath: part] }, set: { color in
+            var theme = CustomTheme.current
+            theme[keyPath: part] = color
+            setCustom(theme)
+        })
+    }
+
+    /// The colours the windows draw with, saved to the chosen custom theme too.
+    private func setCustom(_ theme: CustomTheme) {
+        customTheme = theme.text
+        guard let index = presets.firstIndex(where: { $0.id.uuidString == activePreset }) else { return }
+        presets[index].colors = theme.text
+        CustomPresets.save(presets)
+    }
+
+    /// Reads the saved themes again; keeps one carried over from before they had
+    /// names, and makes sure a custom theme showing is one of them.
+    private func reloadPresets() {
+        presets = CustomPresets.load()
+        if UserDefaults.standard.data(forKey: CustomPresets.key) == nil, !presets.isEmpty { CustomPresets.save(presets) }
+        if currentTheme == .custom, !presets.contains(where: { $0.id.uuidString == activePreset }) {
+            if let first = presets.first { choose(first) } else { newPreset() }
+        }
+    }
+
+    private func choose(_ preset: CustomPreset) {
+        activePreset = preset.id.uuidString
+        customTheme = preset.colors
+        themeName = Theme.custom.rawValue
+    }
+
+    /// A new custom theme, starting from `copying`'s colours, or the ones showing.
+    private func newPreset(copying source: CustomPreset? = nil) {
+        let colors = source?.colors ?? (currentTheme == .custom ? CustomTheme.current.text : CustomTheme.starter.text)
+        let preset = CustomPreset(name: source.map { "\($0.name) Copy" } ?? CustomPresets.newName(among: presets), colors: colors)
+        presets.append(preset)
+        CustomPresets.save(presets)
+        choose(preset)
+    }
+
+    /// Deletes it; if it was showing, the next one of yours shows, or Default.
+    private func deletePreset(_ preset: CustomPreset) {
+        presets.removeAll { $0.id == preset.id }
+        CustomPresets.save(presets)
+        if let next = presets.first {
+            choose(next)
+        } else {
+            activePreset = ""
+            themeName = Theme.standard.rawValue
+        }
+    }
 
     private func isOn(_ integration: Integration) -> Bool { detected.contains(integration) && !off.contains(integration) }
 
@@ -134,149 +247,212 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Form {
-            appearance
-            integrations
-            extensionsSection
-
-            Section("Ask Claude") {
-                Picker("Model", selection: $model) {
-                    Text("Claude Code\u{2019}s default").tag("")
-                    Text("Sonnet (fast, good for most)").tag("sonnet")
-                    Text("Haiku (fastest)").tag("haiku")
-                    Text("Opus (hardest problems)").tag("opus")
-                }
-                Stepper(value: $memoryHours, in: 1...24, step: 1) {
-                    Text("Remember a conversation for \(Int(memoryHours)) hour\(memoryHours == 1 ? "" : "s") with nothing asked")
-                }
-                Stepper(value: $watchMinutes, in: 5...120, step: 5) {
-                    Text("Stop watching after \(watchMinutes) minutes with nothing new")
-                }
-                Toggle("Tutor mode: guide and check instead of answering", isOn: $ask.isTutoring)
-                LabeledContent("Claude Code") {
-                    HStack {
-                        Text(ClaudeCLI.locate(override: claudePath)?.path ?? "Not found")
+        Group {
+            switch page {
+            case .general:
+            Form {
+                appearance
+                Section("Updates") {
+                    if Build.isDev {
+                        LabeledContent("Version", value: Build.description)
+                        Text("Hop Dev doesn\u{2019}t update itself; run make dev to rebuild it from your checkout.")
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button("Choose\u{2026}") { claudePath = choose(directory: false) ?? claudePath }
-                        if !claudePath.isEmpty { Button("Use Default") { claudePath = "" } }
+                    } else {
+                        LabeledContent("Version") {
+                            HStack {
+                                Text(Build.version).foregroundStyle(.secondary)
+                                Button("Check Now") { Task { await Updater.shared.check(userInitiated: true) } }
+                            }
+                        }
+                        Toggle("Check for updates every day", isOn: $checkUpdates)
+                        Toggle("Install updates automatically", isOn: $autoUpdate)
+                            .disabled(!checkUpdates)
+                        Text(autoUpdate && checkUpdates
+                             ? "New versions install and Hop relaunches when none of its windows are open."
+                             : "Hop asks before installing a new version.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
                 }
-            }
 
-            Section("Study notes") {
-                Toggle("Take notes: add each answer to today\u{2019}s file", isOn: $ask.isTakingNotes)
-                LabeledContent("Folder") {
+                Section {
                     HStack {
-                        Text(StudyNotes.defaultFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button("Choose\u{2026}") { notesFolder = choose(directory: true) ?? notesFolder }
-                        if !notesFolder.isEmpty { Button("Use Default") { notesFolder = "" } }
+                        Button("Export Settings\u{2026}") { SettingsTransfer.export() }
+                        Button("Import Settings\u{2026}") { SettingsTransfer.importSettings() }
                     }
-                }
-            }
-
-            Section("Error helper") {
-                Toggle("Watch terminals and IDEs for errors", isOn: errorHelper)
-            }
-
-            Section("Updates") {
-                if Build.isDev {
-                    LabeledContent("Version", value: Build.description)
-                    Text("Hop Dev doesn\u{2019}t update itself; run make dev to rebuild it from your checkout.")
+                } header: {
+                    Text("Backup")
+                } footer: {
+                    Text("Settings, shortcuts, quicklinks, snippets and extensions, in one file for a new Mac. Not your clipboard history or Claude conversations. Imported extensions start off.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                } else {
-                    LabeledContent("Version") {
+                }
+
+                Section("Help") {
+                    HStack {
+                        Button("Report a Problem\u{2026}") { Diagnostics.reportProblem() }
+                        Button("Show Hop\u{2019}s Log") { Diagnostics.showLog() }
+                    }
+                    Text("Report a Problem opens a GitHub issue with Hop\u{2019}s version and your Mac\u{2019}s filled in. The log records what Hop did and what went wrong, not what you asked or copied; attach it only if you\u{2019}re happy to.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            case .launcher:
+            Form {
+                LauncherSettings(settings: settings)
+                Section("Projects") {
+                    LabeledContent("Folder") {
                         HStack {
-                            Text(Build.version).foregroundStyle(.secondary)
-                            Button("Check Now") { Task { await Updater.shared.check(userInitiated: true) } }
+                            Text(Repos.folderName)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("Choose\u{2026}") { reposFolder = choose(directory: true) ?? reposFolder }
+                            if !reposFolder.isEmpty { Button("Use Default") { reposFolder = "" } }
                         }
                     }
-                    Toggle("Check for updates every day", isOn: $checkUpdates)
-                    Toggle("Install updates automatically", isOn: $autoUpdate)
-                        .disabled(!checkUpdates)
-                    Text(autoUpdate && checkUpdates
-                         ? "New versions install and Hop relaunches when none of its windows are open."
-                         : "Hop asks before installing a new version.")
+                    Text("Where \u{201C}repo \u{2026}\u{201D} and Repos look for git projects, one level down.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
-            }
 
-            Section("Projects") {
-                LabeledContent("Folder") {
+            }
+            .formStyle(.grouped)
+            case .shortcuts:
+            Form {
+                Section {
+                    ForEach(ShortcutAction.allCases, id: \.self) { action in
+                        LabeledContent(action.title) {
+                            HStack(spacing: 8) {
+                                if settings.taken.contains(action) {
+                                    Text("Another app has this").font(.system(size: 11)).foregroundStyle(.red)
+                                }
+                                Button(settings.recording == action ? "Type a shortcut\u{2026}" : (settings.shortcuts[action] ?? nil)?.display ?? "None") {
+                                    if settings.recording == action { settings.stopRecording() } else { settings.startRecording(action) }
+                                }
+                                .monospacedDigit()
+                                .frame(minWidth: 130)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Shortcuts")
+                } footer: {
                     HStack {
-                        Text(Repos.folderName)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button("Choose\u{2026}") { reposFolder = choose(directory: true) ?? reposFolder }
-                        if !reposFolder.isEmpty { Button("Use Default") { reposFolder = "" } }
+                        Text(settings.recordingMessage ?? "Click one, then press the new keys. Escape cancels; Delete turns it off.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(settings.recordingMessage == nil ? Color.secondary : .orange)
+                        Spacer()
+                        Button("Reset to Defaults", action: settings.resetToDefaults)
                     }
                 }
-                Text("Where \u{201C}repo \u{2026}\u{201D} and Repos look for git projects, one level down.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
 
-            if isOn(.eclipse) {
-                Section("Eclipse") {
-                    Toggle("Show watched-page changes and new Live Folder items in the menu bar", isOn: eclipseUpdates)
-                    Picker("Focus sessions switch Eclipse to", selection: $focusSpace) {
-                        Text("The Space the label names (\u{201C}focus school\u{201D})").tag(Eclipse.focusSpaceFromLabel)
-                        Text("Never").tag(Eclipse.focusSpaceNever)
-                        if !eclipseSpaces.isEmpty { Divider() }
-                        ForEach(eclipseSpaces, id: \.self) { name in Text(name).tag(name) }
+            }
+            .formStyle(.grouped)
+            case .ask:
+            Form {
+                Section("Ask Claude") {
+                    Picker("Model", selection: $model) {
+                        Text("Claude Code\u{2019}s default").tag("")
+                        Text("Sonnet (fast, good for most)").tag("sonnet")
+                        Text("Haiku (fastest)").tag("haiku")
+                        Text("Opus (hardest problems)").tag("opus")
                     }
-                    Text("Only while Eclipse is open; it goes back to your Space when the session ends.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .onAppear {
-                    let session = (try? Data(contentsOf: Eclipse.folder.appending(path: "session.json"))).flatMap(Eclipse.session(from:))
-                    eclipseSpaces = session?.spaces.map(\.name) ?? []
-                }
-            }
-
-            Section {
-                ForEach(ShortcutAction.allCases, id: \.self) { action in
-                    LabeledContent(action.title) {
-                        HStack(spacing: 8) {
-                            if settings.taken.contains(action) {
-                                Text("Another app has this").font(.system(size: 11)).foregroundStyle(.red)
-                            }
-                            Button(settings.recording == action ? "Type a shortcut\u{2026}" : (settings.shortcuts[action] ?? nil)?.display ?? "None") {
-                                if settings.recording == action { settings.stopRecording() } else { settings.startRecording(action) }
-                            }
-                            .monospacedDigit()
-                            .frame(minWidth: 130)
+                    Stepper(value: $memoryHours, in: 1...24, step: 1) {
+                        Text("Remember a conversation for \(Int(memoryHours)) hour\(memoryHours == 1 ? "" : "s") with nothing asked")
+                    }
+                    Stepper(value: $watchMinutes, in: 5...120, step: 5) {
+                        Text("Stop watching after \(watchMinutes) minutes with nothing new")
+                    }
+                    Toggle("Tutor mode: guide and check instead of answering", isOn: $ask.isTutoring)
+                    LabeledContent("Claude Code") {
+                        HStack {
+                            Text(ClaudeCLI.locate(override: claudePath)?.path ?? "Not found")
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("Choose\u{2026}") { claudePath = choose(directory: false) ?? claudePath }
+                            if !claudePath.isEmpty { Button("Use Default") { claudePath = "" } }
                         }
                     }
                 }
-            } header: {
-                Text("Shortcuts")
-            } footer: {
-                HStack {
-                    Text(settings.recordingMessage ?? "Click one, then press the new keys. Escape cancels; Delete turns it off.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(settings.recordingMessage == nil ? Color.secondary : .orange)
-                    Spacer()
-                    Button("Reset to Defaults", action: settings.resetToDefaults)
+
+                Section("Study notes") {
+                    Toggle("Take notes: add each answer to today\u{2019}s file", isOn: $ask.isTakingNotes)
+                    LabeledContent("Folder") {
+                        HStack {
+                            Text(StudyNotes.defaultFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("Choose\u{2026}") { notesFolder = choose(directory: true) ?? notesFolder }
+                            if !notesFolder.isEmpty { Button("Use Default") { notesFolder = "" } }
+                        }
+                    }
                 }
+
+                Section("Error helper") {
+                    Toggle("Watch terminals and IDEs for errors", isOn: errorHelper)
+                }
+
             }
+            .formStyle(.grouped)
+            case .integrations:
+            Form {
+                integrations
+                if isOn(.eclipse) {
+                    Section("Eclipse") {
+                        Toggle("Show watched-page changes and new Live Folder items in the menu bar", isOn: eclipseUpdates)
+                        Picker("Focus sessions switch Eclipse to", selection: $focusSpace) {
+                            Text("The Space the label names (\u{201C}focus school\u{201D})").tag(Eclipse.focusSpaceFromLabel)
+                            Text("Never").tag(Eclipse.focusSpaceNever)
+                            if !eclipseSpaces.isEmpty { Divider() }
+                            ForEach(eclipseSpaces, id: \.self) { name in Text(name).tag(name) }
+                        }
+                        Text("Only while Eclipse is open; it goes back to your Space when the session ends.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .onAppear {
+                        let session = (try? Data(contentsOf: Eclipse.folder.appending(path: "session.json"))).flatMap(Eclipse.session(from:))
+                        eclipseSpaces = session?.spaces.map(\.name) ?? []
+                    }
+                }
+
+            }
+            .formStyle(.grouped)
+            case .extensions:
+            Form {
+                extensionsSection
+            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        // A set height that scrolls: sized to its content, it ran off the bottom of
-        // smaller screens once Integrations and Projects joined it.
-        .frame(width: 560, height: 680)
+        }
+        // Settings wears the theme and glass it sets, like the launcher and Ask
+        // Claude, so a change shows the moment it's made.
+        // Scrolled settings stop at the toolbar instead of sliding under it, where
+        // they'd show through.
+        .clipped()
+        .scrollContentBackground(.hidden)
+        // Up under the toolbar too, so the whole window is in the theme.
+        .background {
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                currentTheme.backdrop(solidity: solidity)
+            }
+            .ignoresSafeArea()
+        }
+        .themed(currentTheme)
+        .animation(.easeInOut(duration: 0.25), value: themeName)
+        // A set height that scrolls, so a long tab can't run off a small screen.
+        .frame(width: 620, height: 560)
         .onAppear(perform: reloadIntegrations)
         // The window is kept and reused, so look again each time it comes forward.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if (note.object as? NSWindow)?.title == "Hop Settings" { reloadIntegrations() }
+            if (note.object as? NSWindow)?.identifier == SettingsPage.windowID { reloadIntegrations() }
         }
         .onDisappear { settings.stopRecording() }
         .onChange(of: [homebaseURL, jobTrackerURL, shelfURL]) { reloadIntegrations() }
@@ -290,14 +466,53 @@ struct SettingsView: View {
         Section("Appearance") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Theme")
-                HStack(spacing: 12) {
-                    ForEach(Theme.allCases) { theme in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), spacing: 10)], alignment: .leading, spacing: 12) {
+                    ForEach(Theme.builtIn) { theme in
                         ThemeSwatch(theme: theme, selected: themeName == theme.rawValue) { themeName = theme.rawValue }
                     }
+                    ForEach(presets) { preset in
+                        let colors = preset.theme
+                        ThemeSwatch(name: preset.name, gradient: [colors.start, colors.end], accent: colors.accent,
+                                    selected: themeName == Theme.custom.rawValue && activePreset == preset.id.uuidString) { choose(preset) }
+                    }
+                    Button { newPreset() } label: {
+                        VStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [4]))
+                                .overlay(Image(systemName: "plus").foregroundStyle(.secondary))
+                                .frame(width: 46, height: 34)
+                            Text("New").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Make a theme of your own")
+                    .accessibilityLabel("New custom theme")
                 }
-                Text("Colours the launcher and Ask Claude. Default is plain glass in your Mac\u{2019}s accent colour; Midnight is always dark.")
+                Text("Colours the launcher, Ask Claude and this window. Default is plain glass in your Mac\u{2019}s accent colour; Midnight is always dark; Custom is yours.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+            }
+            if currentTheme == .custom, let index = presets.firstIndex(where: { $0.id.uuidString == activePreset }) {
+                TextField("Name", text: Binding(get: { presets[index].name }, set: { name in
+                    presets[index].name = name
+                    CustomPresets.save(presets)
+                }))
+                ColorPicker("Gradient, top left", selection: customColor(\.start), supportsOpacity: false)
+                ColorPicker("Gradient, bottom right", selection: customColor(\.end), supportsOpacity: false)
+                ColorPicker("Highlight (selection, buttons, your messages)", selection: customColor(\.accent), supportsOpacity: false)
+                Toggle("Always dark", isOn: Binding(get: { CustomTheme.current.dark }, set: { dark in
+                    var theme = CustomTheme.current
+                    theme.dark = dark
+                    setCustom(theme)
+                }))
+                HStack {
+                    Button("Duplicate") { newPreset(copying: presets[index]) }
+                    Button("Start Over") { setCustom(.starter) }
+                    Spacer()
+                    Button("Delete \u{201C}\(presets[index].name)\u{201D}", role: .destructive) { deletePreset(presets[index]) }
+                }
             }
             LabeledContent("Glass") {
                 HStack(spacing: 8) {
@@ -307,6 +522,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .onAppear { reloadPresets() }
     }
 
     private var integrations: some View {
@@ -429,6 +645,7 @@ struct SettingsView: View {
                 .buttonStyle(.borderless)
                 .controlSize(.small)
                 .help("Show in Finder")
+                .accessibilityLabel("Show \(ext.name) in Finder")
             }
         }
     }
@@ -451,35 +668,64 @@ struct SettingsView: View {
 }
 
 /// One theme in Settings: its colours on a small tile, its name, and a ring when chosen.
-private struct ThemeSwatch: View {
-    let theme: Theme
+struct ThemeSwatch: View {
+    let name: String
+    let gradient: [Color]
+    let accent: Color
     let selected: Bool
     let choose: () -> Void
+
+    init(theme: Theme, selected: Bool, choose: @escaping () -> Void) {
+        self.init(name: theme.name, gradient: theme.gradient, accent: theme.accent, selected: selected, choose: choose)
+    }
+
+    init(name: String, gradient: [Color], accent: Color, selected: Bool, choose: @escaping () -> Void) {
+        self.name = name
+        self.gradient = gradient
+        self.accent = accent
+        self.selected = selected
+        self.choose = choose
+    }
 
     var body: some View {
         Button(action: choose) {
             VStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(theme.gradient.isEmpty
+                    .fill(gradient.isEmpty
                           ? AnyShapeStyle(.quaternary)
-                          : AnyShapeStyle(LinearGradient(colors: theme.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)))
+                          : AnyShapeStyle(LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing)))
                     .overlay(alignment: .bottomTrailing) {
-                        Circle().fill(theme.accent).frame(width: 12, height: 12)
+                        Circle().fill(accent).frame(width: 12, height: 12)
                             .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
                             .padding(5)
                     }
                     .frame(width: 46, height: 34)
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(selected ? theme.accent : .clear, lineWidth: 2.5)
+                        .strokeBorder(selected ? accent : .clear, lineWidth: 2.5)
                         .padding(-4))
-                Text(theme.name)
+                Text(name)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 64)
             }
             .padding(.top, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(theme.name)
+        .help(name)
+        .accessibilityLabel("\(name) theme")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Settings' tabs; remembers the one showing and titles the window after it.
+final class SettingsTabs: NSTabViewController {
+    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: item)
+        let index = item.map { tabView.indexOfTabViewItem($0) } ?? 0
+        if SettingsPage.allCases.indices.contains(index) {
+            UserDefaults.standard.set(SettingsPage.allCases[index].rawValue, forKey: SettingsPage.defaultsKey)
+        }
     }
 }

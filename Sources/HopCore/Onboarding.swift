@@ -1,0 +1,67 @@
+import Foundation
+
+/// What's new in each version, shown once after Hop updates (and from the menu bar).
+/// Written here rather than taken from the GitHub release, whose generated notes are
+/// empty when changes didn't come through pull requests, so it reads the same offline.
+/// Add an entry at the top with each release.
+public enum WhatsNew {
+    public struct Entry: Equatable, Sendable {
+        public let version: String
+        public let items: [String]
+    }
+
+    public static let entries: [Entry] = [
+        Entry(version: "1.0.0", items: [
+            "Pin apps, commands, window layouts, quicklinks, snippets and extensions to the top of the menu bar menu: \u{2318}K \u{25B8} Pin to Menu Bar",
+            "Give any of them an alias to type (\u{201C}ff\u{201D} for Firefox), a quick key (\u{2325} and a letter while the launcher is open) or a shortcut that works anywhere, from \u{2318}K",
+            "\u{2318}1\u{2013}\u{2318}9 run the first nine results (hold \u{2318} to see the numbers), and Tab fills in the selected one",
+            "\u{2318}C copies a result, \u{2318}\u{21A9} does its second action, \u{2191} brings back your last search, \u{2318}Z undoes a delete, and \u{2318}/ lists every key",
+            "Drag files and apps out of the launcher; typos are forgiven; the launcher opens on the display you\u{2019}re working on",
+            "Settings has tabs, and wears your theme and glass, so you see a change as you make it",
+            "Make your own themes: Settings \u{25B8} General \u{25B8} New, with a name and your own gradient and highlight colours; save as many as you like",
+            "The launcher reopens where you left it if you closed it in the last 30 seconds without choosing anything",
+            "Pin clips in clipboard history so they stay at the top, and Paste as Plain Text drops a copy\u{2019}s formatting",
+            "Setup in three steps: what Ask Claude needs, then your shortcut, theme and glass, then a few things to try",
+            "Use \u{2318}Space for Hop: setup shows whether Spotlight still has it and how to hand it over",
+            "Moving to a new Mac? Settings \u{25B8} General \u{25B8} Backup exports your settings, shortcuts, quicklinks, snippets and extensions to one file, and setup can import it",
+            "Report a Problem (menu bar, or Settings \u{25B8} General) opens a GitHub issue with the versions filled in; Hop offers it after an unexpected quit",
+            "Hop keeps a log of what went wrong (never what you asked or copied) at ~/Library/Logs/Hop",
+            "VoiceOver reads launcher results as you move through them",
+            "The launcher opens more smoothly, and Hop wakes the Mac less often",
+            "This window, after each update",
+        ]),
+        Entry(version: "0.8.2", items: ["\u{201C}Watching\u{201D} in the Ask Claude header no longer wraps in a narrow window"]),
+        Entry(version: "0.8.1", items: ["A Live Folder pinned in several Eclipse Spaces shows once in the menu, not once per Space"]),
+        Entry(version: "0.8.0", items: [
+            "A new app icon",
+            "Themes and a glass setting, from clear to solid, in Settings \u{25B8} Appearance",
+            "Window layouts: halves, quarters, thirds, maximize, center, next display, restore",
+            "Extensions: your own commands as scripts, off until you turn them on",
+        ]),
+    ]
+
+    /// The entries newer than `seen`, up to `current`, newest first. Nothing when
+    /// nothing was seen before (a new install gets the welcome window instead).
+    public static func entries(after seen: String?, upTo current: String, in entries: [Entry] = entries) -> [Entry] {
+        guard let seen, Updates.isNewer(current, than: seen) else { return [] }
+        return entries.filter { Updates.isNewer($0.version, than: seen) && !Updates.isNewer($0.version, than: current) }
+    }
+}
+
+/// Whether Spotlight still has ⌘Space, from the system's saved keyboard shortcuts
+/// (com.apple.symbolichotkeys, "Show Spotlight search" is number 64). It's only saved
+/// once someone changes it, so no entry means it's on, as macOS ships.
+public enum SpotlightShortcut {
+    public static let id = "64"
+
+    public static func holdsCommandSpace(_ entry: [String: Any]?) -> Bool {
+        guard let entry else { return true }
+        if let enabled = entry["enabled"] as? Bool, !enabled { return false }
+        if let enabled = entry["enabled"] as? Int, enabled == 0 { return false }
+        guard let value = entry["value"] as? [String: Any], let parameters = value["parameters"] as? [Int], parameters.count >= 3 else {
+            return true
+        }
+        // Space is key code 49; 1048576 is ⌘ alone.
+        return parameters[1] == 49 && parameters[2] == 1_048_576
+    }
+}

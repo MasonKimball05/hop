@@ -880,6 +880,7 @@ final class AskModel {
         if session === claude { session = nil }
         guard !stopped else { return }
         let error = await claude.errorText()
+        HopLog.shared.error("Ask Claude stopped: \(Self.logLine(error))")
         // Reopened from the history, but Claude Code has since cleaned up its session:
         // carry on in a new one, with the conversation so far given as text.
         if ClaudeCLI.isMissingSession(error), !retried, self.chat == chat {
@@ -922,11 +923,28 @@ final class AskModel {
             }
         }
         if stopped { return .failure(.init(message: "Stopped.")) }
-        return .failure(.init(message: await claude.errorText()))
+        let error = await claude.errorText()
+        HopLog.shared.error("Claude one-off failed: \(Self.logLine(error))")
+        return .failure(.init(message: error))
     }
 
     private func update(_ id: UUID, _ change: (inout Message) -> Void) {
         if let index = messages.firstIndex(where: { $0.id == id }) { change(&messages[index]) }
+    }
+
+    /// What kind of error it was, for Hop's log: never its text, which could quote
+    /// what was asked or attached.
+    static func logLine(_ error: String) -> String {
+        let lower = error.lowercased()
+        let kinds: [(String, [String])] = [
+            ("Claude Code not found", ["couldn\u{2019}t find claude", "couldn't find claude"]),
+            ("not signed in", ["isn\u{2019}t signed in", "/login", "authenticate", "401", "not logged in"]),
+            ("usage or rate limit", ["rate limit", "usage limit", "limit reached", "429", "overloaded"]),
+            ("network", ["network", "offline", "connection", "timed out", "enotfound", "econn"]),
+            ("conversation no longer available", ["no conversation found"]),
+            ("stopped without answering", ["stopped without answering"]),
+        ]
+        return kinds.first { _, words in words.contains { lower.contains($0) } }?.0 ?? "other error"
     }
 
     private func fail(_ text: String) {

@@ -15,10 +15,20 @@ extension LauncherModel {
             let lines = entry.text.split(whereSeparator: \.isNewline)
             let firstLine = lines.first.map(String.init) ?? entry.text
             let size = lines.count > 1 ? "\(lines.count) lines" : "\(entry.text.count) characters"
+            let pin = RowAction(title: entry.pinned ? "Unpin Clip" : "Pin Clip", symbol: entry.pinned ? "pin.slash" : "pin") { [unowned self] in
+                clipboard.setPinned(entry.id, !entry.pinned)
+                closeActions()
+                refreshKeepingSelection()
+            }
             return Row(id: entry.id.uuidString, title: firstLine.trimmingCharacters(in: .whitespaces),
-                       subtitle: "\(Self.relative(entry.copiedAt)) \u{00B7} \(size)", icon: .symbol("text.alignleft"),
+                       subtitle: "\(entry.pinned ? "Pinned \u{00B7} " : "")\(Self.relative(entry.copiedAt)) \u{00B7} \(size)",
+                       icon: .symbol(entry.pinned ? "pin.fill" : "text.alignleft", entry.pinned ? .systemOrange : nil),
                        actionName: "Paste", action: { [unowned self] in hide(); paste(entry.text) },
-                       delete: { [unowned self] in clipboard.remove(entry.id) }, actions: textActions(entry.text))
+                       delete: { [unowned self] in
+                           let index = clipboard.entries.firstIndex { $0.id == entry.id } ?? 0
+                           clipboard.remove(entry.id)
+                           return { [unowned self] in clipboard.restore(entry, at: index) }
+                       }, actions: textActions(entry.text) + [pin], copyText: entry.text)
         }
     }
 
@@ -28,7 +38,7 @@ extension LauncherModel {
     }
 
     func clearClipboardHistory() {
-        clipboard.clear()
+        clipboard.clear(pinnedToo: true) // a privacy clear: everything
         if mode == .clipboard { refresh() }
     }
 

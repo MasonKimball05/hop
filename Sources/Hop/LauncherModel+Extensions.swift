@@ -26,7 +26,7 @@ extension LauncherModel {
                        } else {
                            runExtension(command, argument: nil)
                        }
-                   }, actions: extensionActions(command))
+                   }, actions: extensionActions(command), completion: spec.takesArgument ? (spec.keyword ?? spec.name) + " " : nil)
     }
 
     /// "Weather: paris" for "w paris", when an extension command takes text.
@@ -74,6 +74,7 @@ extension LauncherModel {
     private func handle(_ result: ExtensionRunner.Result, of command: ExtensionCommand) {
         let name = command.spec.name
         if let failure = result.failure {
+            Self.logExtensionFailure(command, result)
             Toast.show("\(name): \(failure)", symbol: "exclamationmark.triangle.fill")
             return
         }
@@ -111,6 +112,7 @@ extension LauncherModel {
             isLoading = false
             extensionTask = nil
             if let failure = result.failure {
+                Self.logExtensionFailure(command, result)
                 extensionList.error = failure
                 message = "\(command.spec.name): \(failure)"
             } else {
@@ -225,6 +227,13 @@ extension LauncherModel {
         case .paste: "doc.on.clipboard"
         case .run: "play"
         }
+    }
+
+    /// How an extension's script failed, for Hop's log: never its output, which may hold
+    /// what was typed.
+    static func logExtensionFailure(_ command: ExtensionCommand, _ result: ExtensionRunner.Result) {
+        let how = result.timedOut ? "timed out" : result.overflowed ? "printed over 1 MB" : "exited with \(result.status)"
+        HopLog.shared.error("Extension \(command.id) \(how)")
     }
 
     static func extensionColor(_ name: String?) -> NSColor? {

@@ -18,6 +18,8 @@ final class ClipboardMonitor {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        // Lets macOS group the wake-ups with others, which saves battery.
+        timer?.tolerance = 0.2
     }
 
     /// Writes text to the clipboard without recording it again.

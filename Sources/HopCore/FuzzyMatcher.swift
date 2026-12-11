@@ -44,6 +44,47 @@ public enum FuzzyMatcher {
         return score
     }
 
+    /// A near miss: "sfaari" or "safarj" for Safari, one letter swapped, wrong, extra
+    /// or missing (two in longer words), at the start of the name or of one of its
+    /// words. Scores far below any real match, so it only fills in when nothing
+    /// matches better. Only for queries of four or more letters, where a slip is
+    /// likelier than a different word.
+    public static func typoScore(_ query: String, in candidate: String) -> Int? {
+        let q = Array(query.lowercased().filter { !$0.isWhitespace })
+        guard q.count >= 4, q.allSatisfy(\.isLetter) else { return nil }
+        let allowed = q.count >= 8 ? 2 : 1
+        let lower = candidate.lowercased()
+        let words = lower.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" || $0 == "." }).map(String.init)
+        var best: Int?
+        for start in [lower] + words {
+            let chars = Array(start)
+            // The query against the start of it, as long as the query give or take one.
+            for length in max(1, q.count - 1)...(q.count + 1) where length <= chars.count {
+                let d = distance(q, Array(chars.prefix(length)))
+                if d <= allowed { best = min(best ?? d, d) }
+            }
+        }
+        return best.map { 4 - $0 * 2 - candidate.count / 8 }
+    }
+
+    /// Edits to turn one into the other: a letter added, removed, changed, or two
+    /// side by side swapped (optimal string alignment distance).
+    static func distance(_ a: [Character], _ b: [Character]) -> Int {
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = i }
+        for j in 0...b.count { d[0][j] = j }
+        for i in 1...a.count {
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] { d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1) }
+            }
+        }
+        return d[a.count][b.count]
+    }
+
     static func isWordStart(_ s: [Character], _ i: Int) -> Bool {
         let previous = s[i - 1]
         if previous == " " || previous == "-" || previous == "_" || previous == "." { return true }
