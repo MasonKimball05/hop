@@ -49,11 +49,16 @@ struct AskView: View {
             Spacer().frame(width: 52)
             IconTile(symbol: "sparkles", color: .orange, size: 20)
             Text("Ask Claude").font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
             if model.isWatching {
+                // Kept whole: squeezed by a narrow window it wrapped as "Watchin / g".
                 Label("Watching", systemImage: "eye.fill")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.orange)
                     .symbolEffect(.pulse)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             Spacer()
             Menu {
