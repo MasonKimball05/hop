@@ -33,9 +33,17 @@ public enum Ranking {
                 return a != b ? a > b : name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending
             }.prefix(limit))
         }
-        let scored: [(item: T, score: Int)] = items.compactMap { item in
+        var scored: [(item: T, score: Int)] = items.compactMap { item in
             guard let s = FuzzyMatcher.score(trimmed, in: name(item)) else { return nil }
             return (item, s + usage.boost(key(item)))
+        }
+        // Nothing (or next to nothing) matched: try near misses, for a typo.
+        if scored.count < 3 {
+            let matched = Set(scored.map { key($0.item) })
+            scored += items.compactMap { item in
+                guard !matched.contains(key(item)), let s = FuzzyMatcher.typoScore(trimmed, in: name(item)) else { return nil }
+                return (item, s + min(usage.boost(key(item)), 6))
+            }
         }
         return scored
             .sorted { $0.score != $1.score ? $0.score > $1.score : name($0.item) < name($1.item) }

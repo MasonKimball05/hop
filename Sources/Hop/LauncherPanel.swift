@@ -39,10 +39,14 @@ final class LauncherPanel: NSPanel {
         onResignKey?()
     }
 
-    /// Centered horizontally on the screen with the mouse, a little above middle.
+    /// Where it opens: "window", the display with the window you're working in (the
+    /// default), or "pointer", the display with the mouse.
+    static let screenKey = "launcher.screen"
+
+    /// Centered horizontally on the chosen display, a little above middle.
     func show() {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        let followPointer = UserDefaults.standard.string(forKey: Self.screenKey) == "pointer"
+        let screen = (followPointer ? nil : Self.screenWithFrontWindow()) ?? Self.screenWithPointer()
         if let visible = screen?.visibleFrame {
             let origin = NSPoint(x: visible.midX - Self.size.width / 2,
                                  y: visible.maxY - Self.size.height - visible.height * 0.18)
@@ -50,6 +54,28 @@ final class LauncherPanel: NSPanel {
         }
         makeKeyAndOrderFront(nil)
         stopBounce(in: contentView)
+    }
+
+    static func screenWithPointer() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    }
+
+    /// The display holding most of the front app's frontmost window. Window bounds
+    /// need no permission (only their titles would); nil if that app has no window.
+    static func screenWithFrontWindow() -> NSScreen? {
+        guard NSScreen.screens.count > 1, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let window = list.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }),
+              let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: boundsDict),
+              let primary = NSScreen.screens.first else { return nil }
+        // Window bounds count down from the top of the main display; screens count up.
+        let frame = CGRect(x: bounds.minX, y: primary.frame.maxY - bounds.maxY, width: bounds.width, height: bounds.height)
+        return NSScreen.screens.max { a, b in
+            a.frame.intersection(frame).width * a.frame.intersection(frame).height
+                < b.frame.intersection(frame).width * b.frame.intersection(frame).height
+        }.flatMap { $0.frame.intersects(frame) ? $0 : nil }
     }
 
     /// No rubber band past the ends of the results: inside the panel it read as the

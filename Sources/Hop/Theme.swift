@@ -5,9 +5,14 @@ import SwiftUI
 /// row, mode titles, tags, Claude's send button and your messages. Default keeps the
 /// plain glass and follows the Mac's accent colour.
 enum Theme: String, CaseIterable, Identifiable {
-    case standard = "default", sunset, ocean, forest, grape, rose, midnight
+    case standard = "default", sunset, ocean, forest, grape, rose, midnight, custom
 
     static let key = "theme"
+    /// The custom theme's colours, as CustomTheme writes them.
+    static let customKey = "theme.custom"
+
+    /// The ready-made themes, without Custom (your own ones are listed after them).
+    static var builtIn: [Theme] { allCases.filter { $0 != .custom } }
 
     var id: String { rawValue }
 
@@ -23,6 +28,7 @@ enum Theme: String, CaseIterable, Identifiable {
         case .grape: "Grape"
         case .rose: "Rose"
         case .midnight: "Midnight"
+        case .custom: "Custom"
         }
     }
 
@@ -36,6 +42,7 @@ enum Theme: String, CaseIterable, Identifiable {
         case .grape: Color(red: 0.60, green: 0.38, blue: 1.00)
         case .rose: Color(red: 1.00, green: 0.33, blue: 0.55)
         case .midnight: Color(red: 0.45, green: 0.52, blue: 1.00)
+        case .custom: CustomTheme.current.accent
         }
     }
 
@@ -49,6 +56,7 @@ enum Theme: String, CaseIterable, Identifiable {
         case .grape: [Color(red: 0.69, green: 0.45, blue: 1.00), Color(red: 0.36, green: 0.27, blue: 0.93)]
         case .rose: [Color(red: 1.00, green: 0.45, blue: 0.62), Color(red: 0.90, green: 0.25, blue: 0.45)]
         case .midnight: [Color(red: 0.10, green: 0.12, blue: 0.35), Color(red: 0.25, green: 0.15, blue: 0.45)]
+        case .custom: [CustomTheme.current.start, CustomTheme.current.end]
         }
     }
 
@@ -57,11 +65,14 @@ enum Theme: String, CaseIterable, Identifiable {
     /// background it's stronger, so the theme still reads. Midnight is a dark theme, so
     /// it goes deeper, all the way to its own colours when solid.
     private var gradientOpacity: (glass: Double, solid: Double) {
-        self == .midnight ? (0.55, 1.0) : (0.22, 0.32)
+        isDark ? (0.55, 1.0) : (0.22, 0.32)
     }
 
-    /// Midnight is dark whatever the Mac's appearance, so text stays readable on it.
-    var colorScheme: ColorScheme? { self == .midnight ? .dark : nil }
+    /// Midnight (and a custom theme set to) is dark whatever the Mac's appearance, so
+    /// text stays readable on it.
+    var colorScheme: ColorScheme? { isDark ? .dark : nil }
+
+    private var isDark: Bool { self == .midnight || (self == .custom && CustomTheme.current.dark) }
 
     /// Command tiles without a colour of their own.
     var tile: Color {
@@ -84,6 +95,87 @@ enum Theme: String, CaseIterable, Identifiable {
                     .opacity(strength)
             }
         }
+    }
+}
+
+/// The colours of the Custom theme, chosen in Settings ▸ General: the two ends of its
+/// gradient, the highlight colour, and whether it's always dark. Kept in one string
+/// ("#RRGGBB,#RRGGBB,#RRGGBB,dark") under `Theme.customKey`.
+struct CustomTheme: Equatable {
+    var start: Color
+    var end: Color
+    var accent: Color
+    var dark: Bool
+
+    static let starter = CustomTheme(start: Color(red: 0.95, green: 0.55, blue: 0.20), end: Color(red: 0.55, green: 0.30, blue: 0.95),
+                                     accent: Color(red: 0.85, green: 0.40, blue: 0.70), dark: false)
+
+    static var current: CustomTheme { CustomTheme(UserDefaults.standard.string(forKey: Theme.customKey) ?? "") ?? starter }
+
+    init(start: Color, end: Color, accent: Color, dark: Bool) {
+        self.start = start
+        self.end = end
+        self.accent = accent
+        self.dark = dark
+    }
+
+    init?(_ text: String) {
+        let parts = text.split(separator: ",").map(String.init)
+        guard parts.count == 4, let a = Self.color(parts[0]), let b = Self.color(parts[1]), let c = Self.color(parts[2]) else { return nil }
+        self.init(start: a, end: b, accent: c, dark: parts[3] == "dark")
+    }
+
+    var text: String { [Self.hex(start), Self.hex(end), Self.hex(accent), dark ? "dark" : "light"].joined(separator: ",") }
+
+    static func hex(_ color: Color) -> String {
+        let c = NSColor(color).usingColorSpace(.sRGB) ?? .gray
+        func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+    }
+
+    static func color(_ hex: String) -> Color? {
+        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard digits.count == 6, let value = Int(digits, radix: 16) else { return nil }
+        return Color(.sRGB, red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
+                     blue: Double(value & 0xFF) / 255)
+    }
+}
+
+/// A custom theme you've named and saved. Choosing one copies its colours to
+/// `Theme.customKey`, which is what the windows draw with; editing it saves back here.
+struct CustomPreset: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    /// CustomTheme's text form.
+    var colors: String
+
+    var theme: CustomTheme { CustomTheme(colors) ?? .starter }
+}
+
+/// Your saved custom themes, in the order made, under "theme.presets"; and which one
+/// is chosen, under "theme.preset".
+enum CustomPresets {
+    static let key = "theme.presets"
+    static let activeKey = "theme.preset"
+
+    /// The saved ones. Someone who made a custom theme before they could be named finds
+    /// it here as "My Theme".
+    static func load(from defaults: UserDefaults = .standard) -> [CustomPreset] {
+        if let data = defaults.data(forKey: key), let presets = try? JSONDecoder().decode([CustomPreset].self, from: data) {
+            return presets
+        }
+        guard let colors = defaults.string(forKey: Theme.customKey), CustomTheme(colors) != nil else { return [] }
+        return [CustomPreset(name: "My Theme", colors: colors)]
+    }
+
+    static func save(_ presets: [CustomPreset], to defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(presets) { defaults.set(data, forKey: key) }
+    }
+
+    /// "Theme 2", or the next number not taken.
+    static func newName(among presets: [CustomPreset]) -> String {
+        let names = Set(presets.map(\.name))
+        return (1...).lazy.map { "Theme \($0)" }.first { !names.contains($0) }!
     }
 }
 

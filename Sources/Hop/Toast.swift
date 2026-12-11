@@ -9,6 +9,8 @@ enum Toast {
     private static var hideTask: Task<Void, Never>?
 
     static func show(_ text: String, symbol: String = "checkmark.circle.fill") {
+        // Not from the test runner: a toast there would flash on the screen of whoever runs them.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         hideTask?.cancel()
         panel?.orderOut(nil)
 

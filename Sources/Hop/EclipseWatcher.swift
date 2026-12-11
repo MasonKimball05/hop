@@ -52,6 +52,7 @@ final class EclipseWatcher {
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
+        timer?.tolerance = 10
     }
 
     private func stop() {

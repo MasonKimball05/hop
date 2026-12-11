@@ -10,6 +10,8 @@ struct AskView: View {
     @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
     private var theme: Theme { Theme(rawValue: themeName) ?? .standard }
     @AppStorage(Glassiness.key) private var solidity = 0.0
+    /// Watched so the custom theme's colours show as soon as they change.
+    @AppStorage(Theme.customKey) private var customTheme = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,6 +92,7 @@ struct AskView: View {
                 Button("Open Today\u{2019}s Notes", action: model.openNotes)
             } label: {
                 Image(systemName: model.isTakingNotes ? "note.text" : "note")
+                    .accessibilityLabel(model.isTakingNotes ? "Study Notes, taking notes" : "Study Notes")
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -336,9 +339,10 @@ struct AskView: View {
     private var inputRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Toggle(isOn: $model.includeScreen) {
-                Image(systemName: model.includeScreen ? "camera.viewfinder" : "camera")
+                Label("Send Screenshot", systemImage: model.includeScreen ? "camera.viewfinder" : "camera")
             }
             .toggleStyle(.button)
+            .labelStyle(.iconOnly)
             .buttonStyle(.hoverGlass)
             .help(model.includeScreen ? "Sending a screenshot with each question" : "Not sending screenshots")
             .disabled(model.isWatching)

@@ -11,7 +11,7 @@ extension LauncherModel {
             Row(id: "snip:" + snippet.id.uuidString, title: snippet.name,
                 subtitle: snippet.text.replacingOccurrences(of: "\n", with: " \u{21B5} "), icon: .symbol("text.quote"),
                 actionName: "Paste", action: { [unowned self] in pasteSnippet(snippet) },
-                delete: { [unowned self] in deleteSnippet(snippet) }, actions: textActions(snippet.text))
+                delete: { [unowned self] in deleteSnippet(snippet) }, actions: textActions(snippet.text), copyText: snippet.text)
         }
         let name = query.trimmingCharacters(in: .whitespaces)
         if !name.isEmpty, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
@@ -44,9 +44,16 @@ extension LauncherModel {
         query = ""
     }
 
-    private func deleteSnippet(_ snippet: Snippet) {
+    /// Removes it from snippets.json; returns what puts it back.
+    private func deleteSnippet(_ snippet: Snippet) -> (@MainActor () -> Void) {
+        let index = snippets.firstIndex { $0.id == snippet.id } ?? snippets.count
         snippets.removeAll { $0.id == snippet.id }
         persistSnippets("Deleted \u{201C}\(snippet.name)\u{201D}")
+        return { [unowned self] in
+            guard !snippets.contains(where: { $0.id == snippet.id }) else { return }
+            snippets.insert(snippet, at: min(index, snippets.count))
+            persistSnippets("Put back \u{201C}\(snippet.name)\u{201D}")
+        }
     }
 
     private func persistSnippets(_ done: String) {

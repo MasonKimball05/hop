@@ -163,3 +163,58 @@ import Testing
         #expect(result.failure?.contains("too much") == true)
     }
 }
+
+/// Import writes preferences to the given defaults (a scratch suite here, never Hop's).
+@MainActor
+@Suite struct SettingsImportTests {
+    @Test func appliesFilteredPreferencesAndFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "hop-import-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "source"), config = root.appending(path: "config"), extensions = root.appending(path: "ext")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("[1]".utf8).write(to: source.appending(path: "snippets.json"))
+        let backup = try SettingsBackup(hopVersion: "1.0.0", preferences: ["theme": "forest", "claudePath": "/tmp/evil"],
+                                        configFolder: source, extensionsFolder: root.appending(path: "none"))
+        let suite = "hop-import-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = try backup.importedPreferences()
+        let summary = SettingsTransfer.summary(of: backup, preferences: ["homebaseURL": "http://box:8090"], file: "x.hopsettings")
+        #expect(summary.contains("homebase: http://box:8090"))
+        #expect(summary.contains("snippets"))
+        try SettingsTransfer.apply(backup, preferences: preferences.merging(["claudePath": "/tmp/evil"]) { $1 }, to: defaults,
+                                   configFolder: config, extensionsFolder: extensions)
+        #expect(defaults.string(forKey: "theme") == "forest")
+        #expect(defaults.string(forKey: "claudePath") == nil)
+        #expect(try String(contentsOf: config.appending(path: "snippets.json"), encoding: .utf8) == "[1]")
+    }
+}
+
+@MainActor
+@Suite struct SettingsImportExtensionTests {
+    /// An extension that comes in with an import starts off, even if one of the same
+    /// name was on.
+    @Test func importedExtensionsStartOff() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "hop-import-ext-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "Extensions")
+        try FileManager.default.createDirectory(at: source.appending(path: "Weather"), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: source.appending(path: "Weather/extension.json"))
+        let backup = try SettingsBackup(hopVersion: "1.0.0", preferences: [:], configFolder: root.appending(path: "none"), extensionsFolder: source)
+        let suite = "hop-import-ext-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["Weather": "abc", "Emoji": "def"], forKey: ExtensionStore.enabledKey)
+
+        try SettingsTransfer.apply(backup, preferences: [:], to: defaults,
+                                   configFolder: root.appending(path: "config"), extensionsFolder: root.appending(path: "ext"))
+        #expect(defaults.dictionary(forKey: ExtensionStore.enabledKey) as? [String: String] == ["Emoji": "def"])
+    }
+
+    @Test func askErrorsAreLoggedByKindOnly() {
+        #expect(AskModel.logLine("Claude Code isn\u{2019}t signed in. Run `claude`...") == "not signed in")
+        #expect(AskModel.logLine("API Error: 429 rate limit for my secret question about taxes") == "usage or rate limit")
+        #expect(AskModel.logLine("Something about /Users/me/Documents/private.pdf") == "other error")
+    }
+}

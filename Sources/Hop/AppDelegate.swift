@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let ask = AskModel()
     private var askPanel: AskPanel!
     private var hotKeys: [ShortcutAction: HotKey] = [:]
+    /// Shortcuts given to results (⌘K ▸ Set Shortcut…), by result key.
+    private var resultHotKeys: [String: HotKey] = [:]
+    private var keyMonitor: Any?
     /// Menu items that show a shortcut, kept in step with Settings.
     private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
     private let settings = SettingsModel()
@@ -24,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let eclipseWatcher = EclipseWatcher()
     /// The Eclipse updates at the top of the menu (with their heading and a separator).
     private var eclipseItems: [NSMenuItem] = []
+    /// The Pinned section at the top of the menu, and the rows its items run.
+    private var pinnedItems: [NSMenuItem] = []
+    private var pinnedRows: [LauncherModel.Row] = []
     private var focusItems: [NSMenuItem] = []
     /// Menu items that need Daybook, hidden without it.
     private var daybookItems: [NSMenuItem] = []
@@ -34,12 +40,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var watchItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Diagnostics.start()
         TextRecognition.warmUp()
         panel = LauncherPanel(rootView: LauncherView(model: model))
         panel.onResignKey = { [weak self] in self?.hidePanel() }
+        // Keys for the launcher before its search field: quick keys, ⌘1–⌘9, Tab, and
+        // recording a shortcut; and ⌘ held, to show the numbers.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            let used = MainActor.assumeIsolated { self?.launcherKey(event) == true }
+            return used ? nil : event
+        }
 
         clipboard = ClipboardMonitor { [weak self] text in self?.model.addClip(text) }
         model.hide = { [weak self] in self?.hidePanel() }
+        model.recordingKeys = { [weak self] recording in
+            if recording { self?.pauseAllShortcuts() } else { self?.settings.taken = self?.registerShortcuts() ?? [] }
+        }
+        model.bindingsChanged = { [weak self] in self?.registerResultShortcuts() }
+        model.fieldHasSelection = { [weak self] in
+            ((self?.panel.firstResponder as? NSTextView)?.selectedRange().length ?? 0) > 0
+        }
+        // Tried while Hop's own are paused for recording, then let go.
+        model.shortcutIsFree = { shortcut in
+            HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: 999) {} != nil
+        }
         model.paste = { [weak self] text in self?.paste(text) }
 
         askPanel = AskPanel(rootView: AskView(model: ask))
@@ -59,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.openSettings = { [weak self] in self?.openSettings() }
         model.showWelcome = { [weak self] in self?.showWelcome() }
         welcome.openSettings = { [weak self] in self?.openSettings() }
+        welcome.settings = settings
         welcome.close = { [weak self] in self?.welcomeWindow?.close() }
         welcome.openLauncher = { [weak self] query in
             self?.welcomeWindow?.close()
@@ -91,7 +116,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         setUpStatusItem()
         settings.applyShortcuts = { [weak self] in self?.registerShortcuts() ?? [] }
-        settings.pauseShortcuts = { [weak self] in self?.hotKeys = [:] }
+        settings.pauseShortcuts = { [weak self] in self?.pauseAllShortcuts() }
+        settings.titles = { [weak self] keys in
+            Dictionary((self?.model.rows(forKeys: keys) ?? []).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        }
+        settings.bindingsChanged = { [weak self] in
+            self?.model.bindings = Bindings.load()
+            self?.registerResultShortcuts()
+        }
         let taken = registerShortcuts()
         settings.taken = taken
         model.startFocus = { [weak self] minutes, label in self?.startFocus(minutes: minutes, label: label) }
@@ -121,7 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showAlert("Some shortcuts are already in use",
                       "Another app has claimed: \(names). Pick different keys in Hop\u{2019}s Settings; everything also works from the menu bar icon.")
         }
-        if !UserDefaults.standard.bool(forKey: WelcomeWindow.shownKey) { showWelcome() }
+        let newInstall = !UserDefaults.standard.bool(forKey: WelcomeWindow.shownKey)
+        if newInstall { showWelcome() }
+        WhatsNewWindow.showIfUpdated(isNewInstall: newInstall)
 
         // An automatic update waits until no window of Hop's is open and Claude isn't
         // answering, so a relaunch never cuts anything off.
@@ -141,9 +175,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Shortcuts
 
+    private func pauseAllShortcuts() {
+        hotKeys = [:]
+        resultHotKeys = [:]
+    }
+
+    /// Results' own shortcuts; logs any another app has taken since they were set.
+    private func registerResultShortcuts() {
+        resultHotKeys = [:]
+        var taken: [String] = []
+        for (index, (key, shortcut)) in Bindings.load().shortcuts.sorted(by: { $0.key < $1.key }).enumerated() {
+            let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: UInt32(1000 + index)) { [weak self] in
+                self?.runResult(key)
+            }
+            if let hotKey { resultHotKeys[key] = hotKey } else { taken.append(shortcut.display) }
+        }
+        if !taken.isEmpty { HopLog.shared.error("Shortcuts another app has: \(taken.joined(separator: ", "))") }
+    }
+
     /// Registers every shortcut from Settings; returns the ones another app already has.
     @discardableResult
     private func registerShortcuts() -> Set<ShortcutAction> {
+        defer { registerResultShortcuts() }
         hotKeys = [:] // unregisters the old ones first
         var taken: Set<ShortcutAction> = []
         for (index, action) in ShortcutAction.allCases.enumerated() {
@@ -194,9 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showWelcome() {
         UserDefaults.standard.set(true, forKey: WelcomeWindow.shownKey)
         if welcomeWindow == nil { welcomeWindow = WelcomeWindow(model: welcome) }
-        hidePanel()
-        NSApp.activate()
-        welcomeWindow?.makeKeyAndOrderFront(nil)
+        if welcomeWindow?.isVisible != true { welcome.step = 0 }
+        bringForward(welcomeWindow)
     }
 
     @objc private func openSettings() {
@@ -210,34 +262,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let eclipseUpdates = Binding<Bool>(
                 get: { [weak self] in self?.eclipseWatcher.isOn ?? false },
                 set: { [weak self] on in self?.eclipseWatcher.isOn = on })
-            let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(settings: settings, ask: ask, errorHelper: errorHelper, eclipseUpdates: eclipseUpdates)))
-            window.title = "Hop Settings"
-            window.styleMask = [.titled, .closable]
+            // The Mac's usual settings window: tabs as icons in the toolbar.
+            let tabs = SettingsTabs()
+            tabs.tabStyle = .toolbar
+            for page in SettingsPage.allCases {
+                let host = NSHostingController(rootView: SettingsView(page: page, settings: settings, ask: ask,
+                                                                     errorHelper: errorHelper, eclipseUpdates: eclipseUpdates))
+                host.sizingOptions = [.preferredContentSize]
+                // The window takes the selected tab's title ("General").
+                host.title = page.title
+                let item = NSTabViewItem(viewController: host)
+                item.label = page.title
+                item.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
+                tabs.addTabViewItem(item)
+            }
+            let saved = UserDefaults.standard.string(forKey: SettingsPage.defaultsKey).flatMap(SettingsPage.init(rawValue:)) ?? .general
+            tabs.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of: saved) ?? 0
+            let window = NSWindow(contentViewController: tabs)
+            window.identifier = SettingsPage.windowID
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.toolbarStyle = .preference
+            // The toolbar shows the window's background (the theme) instead of its own.
+            window.titlebarAppearsTransparent = true
+            // See-through, so the glass setting shows here too.
+            window.isOpaque = false
+            window.backgroundColor = .clear
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window
         }
-        hidePanel()
-        // Hop has no Dock icon, so it has to come forward for the window to take typing.
+        bringForward(settingsWindow)
+    }
+
+    /// Shows one of Hop's windows in front and ready for typing. Hop has no Dock icon
+    /// and the launcher never makes it the active app, so macOS can turn down the
+    /// request to come forward; the window is put in front regardless, before the
+    /// launcher hides, so it never ends up behind other apps.
+    private func bringForward(_ window: NSWindow?) {
+        guard let window else { return }
         NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        hidePanel()
     }
 
     // MARK: Panel
 
     private func togglePanel() {
-        if panel.isVisible { hidePanel() } else { showPanel() }
+        if panel.isVisible { hidePanel() } else { showPanel(resume: true) }
     }
 
-    private func showPanel() {
-        model.didOpen()
+    private func showPanel(resume: Bool = false) {
+        model.didOpen(resume: resume)
         panel.show()
+        // Picked up where it was left: select that text, so typing starts afresh.
+        if resume, !model.query.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                (self?.panel.firstResponder as? NSTextView)?.selectAll(nil)
+            }
+        }
     }
 
     private func hidePanel() {
         guard panel.isVisible else { return }
+        model.didClose()
         panel.orderOut(nil)
+    }
+
+    /// A key or ⌘ change while the launcher is in front; true when the launcher used it.
+    private func launcherKey(_ event: NSEvent) -> Bool {
+        guard event.window === panel, panel.isKeyWindow else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.type == .flagsChanged {
+            let held = flags.contains(.command)
+            if model.commandHeld != held { model.commandHeld = held }
+            return false
+        }
+        var modifiers = 0
+        if flags.contains(.control) { modifiers |= Shortcut.control }
+        if flags.contains(.option) { modifiers |= Shortcut.option }
+        if flags.contains(.shift) { modifiers |= Shortcut.shift }
+        if flags.contains(.command) { modifiers |= Shortcut.command }
+        return model.handleKey(keyCode: Int(event.keyCode), modifiers: modifiers, characters: event.charactersIgnoringModifiers)
     }
 
     /// Puts the text on the clipboard, then sends ⌘V to the app that was in front.
@@ -584,7 +690,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLaunchAtLogin(_:)), keyEquivalent: "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(withTitle: "Welcome to Hop\u{2026}", action: #selector(showWelcome), keyEquivalent: "")
+        menu.addItem(withTitle: "What\u{2019}s New in Hop", action: #selector(showWhatsNew), keyEquivalent: "")
         menu.addItem(withTitle: "Check for Updates\u{2026}", action: #selector(checkForUpdates), keyEquivalent: "")
+        menu.addItem(withTitle: "Report a Problem\u{2026}", action: #selector(reportProblem), keyEquivalent: "")
         menu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Hop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -599,9 +707,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let daybook = Integrations.isOn(.daybook)
         daybookItems.forEach { $0.isHidden = !daybook }
         focusItems[1].title = daybook ? "End Focus and Log It" : "End Focus"
+        showPinned(in: menu)
     }
 
-    @objc private func openFromMenu() { showPanel() }
+    // MARK: Pinned
+
+    /// Results pinned from the launcher (⌘K ▸ Pin to Menu Bar), at the top of the menu.
+    /// Holding ⌥ turns each into Unpin.
+    private func showPinned(in menu: NSMenu) {
+        pinnedItems.forEach { menu.removeItem($0) }
+        pinnedItems = []
+        ExtensionStore.reload()
+        pinnedRows = model.pinnedRows()
+        guard !pinnedRows.isEmpty, let at = menu.items.firstIndex(of: errorItem) else { return }
+        var items = [NSMenuItem.sectionHeader(title: "Pinned")]
+        for (index, row) in pinnedRows.enumerated() {
+            let item = NSMenuItem(title: row.title, action: #selector(runPinned(_:)), keyEquivalent: "")
+            item.image = menuIcon(row.icon)
+            item.tag = index
+            item.target = self
+            item.toolTip = row.subtitle
+            let unpin = NSMenuItem(title: "Unpin \u{201C}\(row.title)\u{201D}", action: #selector(unpin(_:)), keyEquivalent: "")
+            unpin.image = NSImage(systemSymbolName: "pin.slash", accessibilityDescription: nil)
+            unpin.tag = index
+            unpin.target = self
+            unpin.isAlternate = true
+            unpin.keyEquivalentModifierMask = .option
+            items += [item, unpin]
+        }
+        items.append(.separator())
+        for (offset, item) in items.enumerated() { menu.insertItem(item, at: at + offset) }
+        pinnedItems = items
+    }
+
+    /// Runs a pinned result as if chosen in a freshly opened launcher; if it needs more
+    /// (text to type, a list to pick from), the launcher opens showing that.
+    @objc private func runPinned(_ item: NSMenuItem) {
+        guard pinnedRows.indices.contains(item.tag) else { return }
+        runResult(pinnedRows[item.tag].id)
+    }
+
+    /// Runs a result by key (a pin, or a result's shortcut) as if chosen in a freshly
+    /// opened launcher, looked up now so it's the result as it is today.
+    private func runResult(_ key: String) {
+        if panel.isVisible { hidePanel() }
+        model.didOpen()
+        guard let row = model.rows(forKeys: [key]).first, let action = row.action else {
+            Toast.show("That result isn\u{2019}t here any more", symbol: "questionmark.circle")
+            return
+        }
+        if let usage = model.usageKey(row) { model.record(usage) }
+        action()
+        if !model.query.isEmpty || model.mode != .search { panel.show() }
+    }
+
+    @objc private func unpin(_ item: NSMenuItem) {
+        guard pinnedRows.indices.contains(item.tag) else { return }
+        var pins = Pins.load()
+        pins.unpin(pinnedRows[item.tag].id)
+        pins.save()
+    }
+
+    /// A row's icon at menu size: the app's or file's icon, a picture, or its symbol in
+    /// its colour.
+    private func menuIcon(_ icon: LauncherModel.Icon) -> NSImage? {
+        let image: NSImage?
+        switch icon {
+        case .app(let url): image = NSWorkspace.shared.icon(forFile: url.path)
+        case .image(let url): image = NSImage(contentsOf: url)
+        case .symbol(let name, let color):
+            let config = NSImage.SymbolConfiguration(paletteColors: [color ?? .secondaryLabelColor])
+            image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        }
+        guard let image = image?.copy() as? NSImage else { return nil }
+        image.size = NSSize(width: 16, height: 16)
+        return image
+    }
+
+    @objc private func openFromMenu() { showPanel(resume: true) }
+
+    @objc private func reportProblem() { Diagnostics.reportProblem() }
+
+    @objc private func showWhatsNew() { WhatsNewWindow.showRecent() }
 
     @objc private func openAsk() { showAsk() }
 

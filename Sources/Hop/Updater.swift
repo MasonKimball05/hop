@@ -74,6 +74,7 @@ final class Updater {
             release = try await latest()
             UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
         } catch {
+            HopLog.shared.error("Update check failed: \(error.localizedDescription)")
             if userInitiated { inform("Couldn\u{2019}t check for updates", error.localizedDescription) }
             return
         }
@@ -164,8 +165,10 @@ final class Updater {
             _ = try FileManager.default.replaceItemAt(app, withItemAt: newApp)
             try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
             if automatic { UserDefaults.standard.set(release.version, forKey: Self.installedKey) }
-            relaunch(app)
+            HopLog.shared.info("Installed Hop \(release.version)\(automatic ? " automatically" : ""); relaunching")
+            Self.relaunch(app)
         } catch {
+            HopLog.shared.error("Installing Hop \(release.version) failed: \(error.localizedDescription)")
             // An automatic install tries again tomorrow; nothing was changed.
             model?.state = .failed("\(error.localizedDescription) Hop wasn\u{2019}t changed.")
         }
@@ -222,7 +225,9 @@ final class Updater {
 
     /// Opens the new Hop once this one has quit: a small shell script waits for this
     /// process to end (it outlives Hop), then opens the app.
-    private func relaunch(_ app: URL) {
+    /// Quits Hop and opens `app` once this process is gone (after an update, or a
+    /// settings import).
+    static func relaunch(_ app: URL = Bundle.main.bundleURL) {
         let script = Process()
         script.executableURL = URL(filePath: "/bin/sh")
         script.arguments = ["-c", "while /bin/kill -0 \"$0\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$1\"",
