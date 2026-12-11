@@ -129,6 +129,34 @@ import Testing
         #expect(folders[1].new.isEmpty)
     }
 
+    /// The same GitHub feed pinned in several Spaces is one Live Folder in Hop's menu,
+    /// with each unread item once.
+    @Test func mergesTheSameFeedPinnedInSeveralSpaces() throws {
+        func pinned(_ id: String, seen: [String], live: String = #""kind": "github", "query": "overview""#) -> String {
+            #"""
+            {"type": "folder", "id": "\#(id)", "name": "Pull Requests",
+             "live": {\#(live), "named": true, "refreshed": \#(id == "a" ? 1.0 : 2.0), "seen": [\#(seen.map { "\"\($0)\"" }.joined(separator: ","))]},
+             "children": [{"id": "\#(id)1", "url": "https://github.com/x/y/pull/1", "title": "PR 1"},
+                          {"id": "\#(id)2", "url": "https://github.com/x/y/pull/2", "title": "PR 2"}]}
+            """#
+        }
+        let json = #"""
+        {"spaces": [
+          {"id": "s1", "name": "Personal", "pinned": [\#(pinned("a", seen: ["https://github.com/x/y/pull/2"]))]},
+          {"id": "s2", "name": "Coding", "pinned": [\#(pinned("b", seen: []))]},
+          {"id": "s3", "name": "School", "pinned": [\#(pinned("c", seen: []))]},
+          {"id": "s4", "name": "Games", "pinned": [\#(pinned("d", seen: [], live: #""kind": "github", "query": "mine""#))]}]}
+        """#
+        let session = try #require(Eclipse.session(from: Data(json.utf8)))
+        #expect(session.liveFolders.count == 4)
+        let merged = Eclipse.mergedByFeed(session.liveFolders)
+        // Three copies of one feed become one; the folder with another query stays apart.
+        #expect(merged.count == 2)
+        #expect(merged[0].id == "a" && merged[0].space == nil)
+        #expect(merged[0].new.map(\.url) == ["https://github.com/x/y/pull/1", "https://github.com/x/y/pull/2"])
+        #expect(merged[1].id == "d" && merged[1].space == "Games")
+    }
+
     @Test func readsPageWatches() {
         let watches = session.pageWatches
         #expect(watches.map(\.id) == ["w1", "w2"])
