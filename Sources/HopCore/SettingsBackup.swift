@@ -48,7 +48,7 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
     /// which `claude` to run.
     static let excludedKeys: Set<String> = [
         "updates.lastCheck", "updates.installed", "updates.skipped",
-        "welcomeShown", "diagnostics.lastLaunch", "whatsNew.seenVersion", "settings.tab",
+        "welcomeShown", "welcomeResume", "diagnostics.lastLaunch", "whatsNew.seenVersion", "settings.tab",
         "eclipseOpenedItems", "eclipseSeenChanges",
         "extensions.enabled", "claudePath", "integrationsHidden",
     ]

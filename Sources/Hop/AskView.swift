@@ -230,6 +230,7 @@ struct AskView: View {
                 .shadow(color: .orange.opacity(0.3), radius: 8, y: 3)
             Text("Ask about whatever\u{2019}s on your screen")
                 .font(.system(size: 16, weight: .semibold))
+            if let need = model.need { AskNeedCard(need: need, open: { model.openSetup() }) }
             Text("Each question goes with a screenshot of the display under the mouse, without this window.")
                 .foregroundStyle(.secondary)
             // Fills in the question only; nothing goes to Claude until Return.
@@ -466,6 +467,46 @@ private struct MessageView: View {
     private var markdown: AttributedString {
         (try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(message.text)
+    }
+}
+
+/// What to set up before Ask Claude can answer, and the way to it.
+private struct AskNeedCard: View {
+    let need: SetupState.AskNeed
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Set Up\u{2026}", action: open)
+        }
+        .padding(10)
+        .background(.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var title: String {
+        switch need {
+        case .claudeCode: "Claude Code isn\u{2019}t installed"
+        case .signIn: "Claude Code isn\u{2019}t signed in"
+        case .screenRecording: "Claude can\u{2019}t see your screen yet"
+        }
+    }
+
+    private var detail: String {
+        switch need {
+        case .claudeCode: "Ask Claude runs through it, so questions can\u{2019}t be answered until it\u{2019}s here."
+        case .signIn: "Sign in once in Terminal and Ask Claude can answer."
+        case .screenRecording: "Allow Screen Recording so questions can go with a screenshot."
+        }
     }
 }
 

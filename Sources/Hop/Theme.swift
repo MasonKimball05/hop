@@ -46,6 +46,16 @@ enum Theme: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The accent behind text: a little deeper, so white reads on it.
+    var accentFill: Color { self == .standard ? accent : accent.mix(with: .black, by: 0.15) }
+
+    /// Text on `accentFill`: white, unless a custom accent is too pale for it.
+    var onAccent: Color {
+        guard let fill = NSColor(accentFill).usingColorSpace(.sRGB) else { return .white }
+        let brightness = 0.299 * fill.redComponent + 0.587 * fill.greenComponent + 0.114 * fill.blueComponent
+        return brightness > 0.7 ? .black : .white
+    }
+
     /// The gradient laid softly over the glass, top left to bottom right; none for Default.
     var gradient: [Color] {
         switch self {

@@ -105,6 +105,11 @@ final class AskModel {
     /// Set by the app delegate.
     var close: () -> Void = {}
     var isPanelVisible: () -> Bool = { false }
+    /// What Ask Claude is missing before it can answer, shown in an empty conversation.
+    var need: SetupState.AskNeed?
+    /// Finds that out each time the window opens; set by the app delegate.
+    var findNeed: (() async -> SetupState.AskNeed?)?
+    var openSetup: () -> Void = {}
     /// Called when watching starts or stops, or an unseen reply arrives or is seen.
     var statusChanged: () -> Void = {}
     /// Called for each reply (or error, `true`) that arrives with the window hidden.
@@ -135,6 +140,7 @@ final class AskModel {
         hasUnseenReply = false
         focusCount += 1
         warmUp()
+        if let findNeed { Task { need = await findNeed() } }
     }
 
     func send(_ text: String? = nil) {

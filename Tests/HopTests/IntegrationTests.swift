@@ -321,3 +321,62 @@ import Testing
         #expect(!Theme.builtIn.contains(.custom))
     }
 }
+
+@MainActor
+@Suite(.serialized) struct ShortcutClashTests {
+    /// Runs with the default shortcuts and no bindings, putting back what was there.
+    private func withCleanShortcuts(_ body: () throws -> Void) rethrows {
+        let defaults = UserDefaults.standard
+        let saved = [Bindings.defaultsKey, Shortcuts.defaultsKey].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (key, _) in saved { defaults.removeObject(forKey: key) }
+        try body()
+    }
+
+    @Test func resetTakesBackADefaultAResultWasGivenAndSaysSo() throws {
+        try withCleanShortcuts {
+            let explain = ShortcutAction.explain.defaultShortcut
+            let other = Shortcut(keyCode: 123, modifiers: Shortcut.control | Shortcut.option, key: "\u{2190}")
+            var bindings = Bindings()
+            try bindings.setShortcut(explain, for: "sys:Left Half")
+            try bindings.setShortcut(other, for: "sys:Right Half")
+            bindings.save()
+            let settings = SettingsModel()
+            var changed = 0
+            settings.bindingsChanged = { changed += 1 }
+            settings.titles = { _ in ["sys:Left Half": "Left Half"] }
+            settings.resetToDefaults()
+            #expect(settings.shortcuts[.explain] == .some(explain))
+            #expect(Bindings.load().shortcut(for: "sys:Left Half") == nil)
+            #expect(Bindings.load().shortcut(for: "sys:Right Half") == other)   // no clash: kept
+            #expect(settings.recordingMessage?.contains("Left Half") == true)
+            #expect(changed == 1)
+        }
+    }
+
+    @Test func assignRefusesAResultsShortcut() throws {
+        try withCleanShortcuts {
+            var bindings = Bindings()
+            try bindings.setShortcut(WelcomeModel.commandSpace, for: "sys:Left Half")
+            bindings.save()
+            let settings = SettingsModel()
+            let before = settings.shortcuts[.launcher]
+            settings.assign(.launcher, WelcomeModel.commandSpace)
+            #expect(settings.shortcuts[.launcher] == before)
+            #expect(settings.recordingMessage != nil)
+        }
+    }
+
+    @Test func quickKeysStayOutOfTheWayWhileTypingAnAlias() throws {
+        try withCleanShortcuts {
+            var bindings = Bindings()
+            try bindings.setQuickKey("c", for: "cmd:Search Files")
+            bindings.save()
+            let model = LauncherModel()
+            model.didOpen()
+            model.enter(.setAlias("sys:Left Half", "Left Half"))
+            #expect(!model.handleKey(keyCode: 8, modifiers: Shortcut.option, characters: "c"))
+            #expect(model.mode == .setAlias("sys:Left Half", "Left Half"))
+        }
+    }
+}

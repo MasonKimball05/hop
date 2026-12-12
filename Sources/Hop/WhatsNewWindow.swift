@@ -31,7 +31,7 @@ enum WhatsNewWindow {
         show(Array(entries.isEmpty ? WhatsNew.entries.prefix(1) : entries))
     }
 
-    private static func show(_ entries: [WhatsNew.Entry]) {
+    static func show(_ entries: [WhatsNew.Entry]) {
         window?.close()
         let made = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         made.contentViewController = NSHostingController(rootView: WhatsNewView(entries: entries) { made.close() })

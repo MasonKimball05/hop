@@ -44,12 +44,7 @@ enum SettingsTransfer {
             return alert("Couldn\u{2019}t import that file", error.localizedDescription)
         }
 
-        let confirm = NSAlert()
-        confirm.messageText = "Import these Hop settings?"
-        confirm.informativeText = summary(of: backup, preferences: preferences, file: url.lastPathComponent)
-        confirm.addButton(withTitle: "Import and Relaunch")
-        confirm.addButton(withTitle: "Cancel")
-        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        guard confirmImport(summary(of: backup, preferences: preferences, file: url.lastPathComponent)) else { return }
 
         do {
             let aside = try apply(backup, preferences: preferences, to: .standard,
@@ -60,6 +55,15 @@ enum SettingsTransfer {
             HopLog.shared.error("Importing settings failed: \(error.localizedDescription)")
             alert("Couldn\u{2019}t import all of it", "\(error.localizedDescription)\n\nAnything already replaced is in Hop\u{2019}s Application Support folder, under \u{201C}Before Import\u{201D}.")
         }
+    }
+
+    static func confirmImport(_ summary: String) -> Bool {
+        let confirm = NSAlert()
+        confirm.messageText = "Import these Hop settings?"
+        confirm.informativeText = summary
+        confirm.addButton(withTitle: "Import and Relaunch")
+        confirm.addButton(withTitle: "Cancel")
+        return confirm.runModal() == .alertFirstButtonReturn
     }
 
     /// What the dialog says: where it's from, what it replaces, the extensions it adds

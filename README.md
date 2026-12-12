@@ -9,9 +9,12 @@ Hop works on its own. It also works with a few other apps and servers (Daybook, 
 a shelf library, Job Tracker, homebase, Wort), and each one's commands appear only when it's on
 the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
 
-The first time it runs, **Welcome to Hop** shows the shortcuts, checks what Ask Claude
-needs (Claude Code, Screen Recording, Accessibility) as you set each up, and lists the
-integrations found. It's in the menu bar and the launcher to open again.
+The first time it runs, **Welcome to Hop** goes through four steps: what Ask Claude needs
+(Claude Code installed and signed in, Screen Recording, Accessibility), optional extras
+(the microphone, notifications, folders, the integrations found, automatic updates), your
+shortcut and theme, and a few things to try. It's in the menu bar and the launcher to
+open again. To see every setup and update window in every state, use **Setup Screens** in
+Hop Dev's menu (`make dev`): they show made-up values and change nothing.
 
 Hop **updates itself** from this repo's GitHub releases: it checks once a day and asks
 before installing a new version (Install and Relaunch, Later, Skip This Version), or,

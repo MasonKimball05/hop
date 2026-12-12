@@ -98,3 +98,28 @@ struct IconTile: View {
             .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
     }
 }
+
+/// A window's main button, in the theme's colour. Drawn here instead of with
+/// `.glassProminent`, whose label stays black on a dark theme.
+struct ThemedProminentButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ThemedProminentLabel(configuration: configuration)
+    }
+}
+
+private struct ThemedProminentLabel: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(theme.onAccent)
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .background(theme.accentFill, in: .capsule)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+            .contentShape(.capsule)
+    }
+}

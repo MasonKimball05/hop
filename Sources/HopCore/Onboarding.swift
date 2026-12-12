@@ -11,6 +11,17 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.0.1", items: [
+            "Asking Claude out loud no longer makes Hop quit",
+            "Setup has an Extras step: the microphone, notifications, your projects and notes folders, what Hop works with, and automatic updates",
+            "Setup checks that Claude Code is signed in, not just installed, and can relaunch Hop after you allow Screen Recording, then picks up where it was",
+            "Setup wears the theme you choose in it",
+            "Ask Claude says what\u{2019}s missing before you ask, with a button to set it up",
+            "Leaving setup or closing Settings while recording a shortcut no longer leaves Hop\u{2019}s shortcuts paused",
+            "Reset to Defaults says when a result has to give its shortcut back to Hop, instead of it quietly stopping",
+            "Using a pin or a result\u{2019}s shortcut no longer makes the launcher forget where you left off",
+            "Quick keys stay out of the way while you type an alias",
+        ]),
         Entry(version: "1.0.0", items: [
             "Pin apps, commands, window layouts, quicklinks, snippets and extensions to the top of the menu bar menu: \u{2318}K \u{25B8} Pin to Menu Bar",
             "Give any of them an alias to type (\u{201C}ff\u{201D} for Firefox), a quick key (\u{2325} and a letter while the launcher is open) or a shortcut that works anywhere, from \u{2318}K",

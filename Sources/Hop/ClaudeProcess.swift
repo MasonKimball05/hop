@@ -42,9 +42,7 @@ final class ClaudeProcess {
         // Its own folder, so sessions it saves don't mix with real projects.
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         process.currentDirectoryURL = folder
-        // A Claude Code session's variables (if Hop was started from one) would make
-        // the CLI act as a child of it instead of using its own sign-in.
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE") }
+        process.environment = ClaudeCLI.environment()
         errorLog = folder.appending(path: errorLogName)
         FileManager.default.createFile(atPath: errorLog.path, contents: nil)
         process.standardInput = input

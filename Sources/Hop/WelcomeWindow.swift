@@ -1,26 +1,35 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import HopCore
 import ServiceManagement
+import Speech
 import SwiftUI
+import UserNotifications
 
-/// What the welcome window shows: how to open Hop, what Ask Claude needs and whether
-/// it's there yet, and the integrations found. Checked once a second while it's open,
+/// What the welcome window shows: what Ask Claude needs and whether it's there yet, the
+/// optional extras, and the integrations found. Checked once a second while it's open,
 /// so a switch flipped in System Settings shows up here without a click.
+///
+/// Given a `preview` (Hop Dev's Setup Screens menu), it shows that made-up Mac instead,
+/// and its buttons say what they'd do without changing anything.
 @MainActor
 @Observable
 final class WelcomeModel {
-    private(set) var claude: URL?
-    private(set) var screenAllowed = false
-    private(set) var accessibilityAllowed = false
-    private(set) var launchAtLogin = false
-    private(set) var integrations: [Integration] = []
-    /// Whether Homebrew is here, so its install command is worth offering.
-    private(set) var hasHomebrew = false
-    /// Whether Spotlight still has ⌘Space.
-    private(set) var spotlightHasCommandSpace = true
-    /// Which step is showing: 0 Set Up, 1 Make It Yours, 2 Try It.
+    private(set) var state = SetupState()
+    /// Which step is showing: 0 Set Up, 1 Extras, 2 Make It Yours, 3 Try It.
     var step = 0
+
+    /// The theme and glass setup itself wears: none until Make It Yours is done, then
+    /// what was chosen there, on every step.
+    struct Look: Equatable {
+        var theme: String
+        var solidity: Double
+    }
+
+    private(set) var look: Look?
+
+    @ObservationIgnored let isPreview: Bool
 
     /// Set by the app delegate: the shortcuts Settings changes, shared so both agree.
     @ObservationIgnored var settings: SettingsModel?
@@ -30,30 +39,148 @@ final class WelcomeModel {
     @ObservationIgnored var openSettings: () -> Void = {}
     @ObservationIgnored var close: () -> Void = {}
 
+    /// The copy of Claude Code the sign-in check last ran for.
+    @ObservationIgnored private var signInCheckedFor: String?
+
+    init(preview: SetupState? = nil) {
+        isPreview = preview != nil
+        if let preview { state = preview }
+    }
+
+    /// Moves to another step. Going on from Make It Yours puts `chosen` on the window.
+    func go(to next: Int, chosen: Look) {
+        if step == 2 && next > 2 { look = chosen }
+        step = next
+    }
+
+    /// Back to the first step, as it looks when setup opens.
+    func restart() {
+        step = 0
+        look = nil
+    }
+
+    /// The quick checks, safe to run every second.
     func check() {
-        claude = ClaudeCLI.locate(override: UserDefaults.standard.string(forKey: "claudePath"))
-        hasHomebrew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].contains { FileManager.default.isExecutableFile(atPath: $0) }
+        guard !isPreview else { return }
+        let defaults = UserDefaults.standard
+        var now = state
+        now.claudePath = ClaudeCLI.locate(override: defaults.string(forKey: "claudePath"))?.path
+        now.hasHomebrew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].contains { FileManager.default.isExecutableFile(atPath: $0) }
         let hotKeys = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
-        spotlightHasCommandSpace = SpotlightShortcut.holdsCommandSpace(hotKeys?[SpotlightShortcut.id] as? [String: Any])
+        now.spotlightHasCommandSpace = SpotlightShortcut.holdsCommandSpace(hotKeys?[SpotlightShortcut.id] as? [String: Any])
+        now.launcherIsCommandSpace = (settings?.shortcuts[.launcher] ?? nil) == Self.commandSpace
         // Can lag behind System Settings until Hop restarts; the row says so.
-        screenAllowed = CGPreflightScreenCaptureAccess()
-        accessibilityAllowed = AXIsProcessTrusted()
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        now.screenAllowed = CGPreflightScreenCaptureAccess()
+        now.accessibilityAllowed = AXIsProcessTrusted()
+        now.microphone = switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+        now.speech = switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+        now.launchAtLogin = SMAppService.mainApp.status == .enabled
+        now.autoUpdate = defaults.bool(forKey: Updater.checkKey) && defaults.bool(forKey: Updater.autoKey)
         Integrations.refresh()
-        integrations = Integration.allCases.filter(Integrations.isDetected)
+        now.integrations = Integration.allCases.filter(Integrations.isDetected)
+        now.integrationsOff = Set(now.integrations.filter { defaults.bool(forKey: $0.offKey) })
+        now.projectsFolder = Repos.folderName
+        now.notesFolder = (StudyNotes.defaultFolder.path as NSString).abbreviatingWithTildeInPath
+        if now.claudePath != state.claudePath { now.signIn = .unknown }
+        if now != state { state = now }
+        if now.claudePath != signInCheckedFor { checkSignIn() }
+    }
+
+    /// What has to be asked of another process: when the window opens, and on coming back
+    /// to Hop (from Terminal or System Settings, say).
+    func checkSlowly() {
+        guard !isPreview else { return }
+        checkSignIn()
+        checkNotifications()
+    }
+
+    /// Asks Claude Code whether it's signed in; also when it turns up or changes.
+    func checkSignIn() {
+        guard !isPreview else { return }
+        let path = state.claudePath
+        signInCheckedFor = path
+        guard let path else { return }
+        Task {
+            let signIn = await SetupCheck.signIn(URL(filePath: path))
+            if state.claudePath == path { state.signIn = signIn }
+        }
+    }
+
+    private func checkNotifications() {
+        // Only an app has notifications; asking from anything else (the tests) crashes.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        Task {
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            let now: SetupState.Permission = switch status {
+            case .notDetermined: .notAsked
+            case .denied: .denied
+            default: .allowed
+            }
+            if state.notifications != now { state.notifications = now }
+        }
+    }
+
+    /// False in a preview, after saying what the button would have done.
+    private func isReal(_ action: String) -> Bool {
+        if isPreview { Toast.show("Preview: this would \(action)", symbol: "eye") }
+        return !isPreview
     }
 
     func allowScreen() {
+        guard isReal("ask for Screen Recording") else { return }
+        state.screenAsked = true
+        // macOS offers to quit and reopen Hop itself; setup carries on after that.
+        UserDefaults.standard.set(true, forKey: WelcomeWindow.resumeKey)
         // The system prompt only appears the first time; after that it's System Settings.
         if !CGRequestScreenCaptureAccess() { openPrivacy("Privacy_ScreenCapture") }
     }
 
+    func relaunch() {
+        guard isReal("relaunch Hop") else { return }
+        UserDefaults.standard.set(true, forKey: WelcomeWindow.resumeKey)
+        Updater.relaunch()
+    }
+
     func allowAccessibility() {
+        guard isReal("ask for Accessibility") else { return }
         Paster.requestPermission()
         openPrivacy("Privacy_Accessibility")
     }
 
+    func allowVoice() {
+        guard isReal("ask for the microphone and speech recognition") else { return }
+        if state.voice == .denied {
+            openPrivacy(state.microphone == .denied ? "Privacy_Microphone" : "Privacy_SpeechRecognition")
+        } else {
+            Task {
+                _ = await Dictation.allowed()
+                check()
+            }
+        }
+    }
+
+    func allowNotifications() {
+        guard isReal("ask for notifications") else { return }
+        if state.notifications == .denied {
+            open("x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+        } else {
+            Task {
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+                checkNotifications()
+            }
+        }
+    }
+
     func chooseClaude() {
+        guard isReal("let you choose the claude command") else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -65,43 +192,97 @@ final class WelcomeModel {
     }
 
     func copyInstallCommand() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("brew install --cask claude-code", forType: .string)
+        guard isReal("copy the install command") else { return }
+        copy("brew install --cask claude-code")
         Toast.show("Copied; paste it in Terminal, then run claude once to sign in", symbol: "doc.on.clipboard")
+    }
+
+    func openClaudePage() {
+        guard isReal("open claude.com/claude-code") else { return }
+        open("https://claude.com/claude-code")
+    }
+
+    /// Signing in is between you and Claude Code, in Terminal; Hop only copies the command.
+    func copySignInCommand() {
+        guard isReal("copy the sign-in command") else { return }
+        guard let path = state.claudePath else { return }
+        // The whole path: Terminal may not look where Hop found it.
+        copy("'\(path.replacingOccurrences(of: "'", with: "'\\''"))' auth login")
+        Toast.show("Copied; paste it in Terminal to sign in, then come back here", symbol: "doc.on.clipboard")
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     /// ⌘Space, the shortcut most people know from Spotlight.
     static let commandSpace = Shortcut(keyCode: 49, modifiers: Shortcut.command, key: "Space")
 
-    var launcherIsCommandSpace: Bool { (settings?.shortcuts[.launcher] ?? nil) == Self.commandSpace }
-
     func useCommandSpace() {
+        guard isReal("give Hop \u{2318}Space") else { return }
         settings?.assign(.launcher, Self.commandSpace)
+        check()
     }
 
     /// Keyboard settings, where Keyboard Shortcuts… ▸ Spotlight turns its shortcut off.
     func openKeyboardShortcuts() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-            NSWorkspace.shared.open(url)
-        }
+        guard isReal("open Keyboard settings") else { return }
+        open("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
     }
 
-    func importSettings() { SettingsTransfer.importSettings() }
+    func importSettings() {
+        guard isReal("let you choose a settings file") else { return }
+        SettingsTransfer.importSettings()
+    }
 
     func setLaunchAtLogin(_ on: Bool) {
+        guard isReal("turn opening at login \(on ? "on" : "off")") else { return }
         if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
         check()
     }
 
+    func setAutoUpdate(_ on: Bool) {
+        guard isReal("turn automatic updates \(on ? "on" : "off")") else { return }
+        if on { UserDefaults.standard.set(true, forKey: Updater.checkKey) }
+        UserDefaults.standard.set(on, forKey: Updater.autoKey)
+        check()
+    }
+
+    func setIntegration(_ integration: Integration, on: Bool) {
+        guard isReal("turn \(integration.name) \(on ? "on" : "off")") else { return }
+        UserDefaults.standard.set(!on, forKey: integration.offKey)
+        check()
+    }
+
+    func chooseProjectsFolder() { chooseFolder("reposFolder", message: "Choose the folder your git projects are in") }
+    func chooseNotesFolder() { chooseFolder("notesFolder", message: "Choose where Hop saves study notes") }
+
+    private func chooseFolder(_ key: String, message: String) {
+        guard isReal("let you choose a folder") else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.message = message
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        UserDefaults.standard.set(url.path, forKey: key)
+        check()
+    }
+
     private func openPrivacy(_ pane: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
-            NSWorkspace.shared.open(url)
-        }
+        open("x-apple.systempreferences:com.apple.preference.security?\(pane)")
+    }
+
+    private func open(_ address: String) {
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
     }
 }
 
 final class WelcomeWindow: NSWindow {
     static let shownKey = "welcomeShown"
+    /// Set while setup waits on a relaunch, so it opens again after it.
+    nonisolated static let resumeKey = "welcomeResume"
 
     init(model: WelcomeModel) {
         super.init(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
@@ -117,17 +298,25 @@ final class WelcomeWindow: NSWindow {
 
 private struct WelcomeView: View {
     let model: WelcomeModel
+    private var state: SetupState { model.state }
     @AppStorage(Theme.key) private var themeName = Theme.standard.rawValue
     @AppStorage(Glassiness.key) private var solidity = 0.0
+    /// The Mac's own light or dark, whatever the window is wearing.
+    @Environment(\.colorScheme) private var scheme
 
-    private static let steps = ["Set Up", "Make It Yours", "Try It"]
+    private func go(to step: Int) {
+        model.go(to: step, chosen: .init(theme: themeName, solidity: solidity))
+    }
+
+    private static let steps = ["Set Up", "Extras", "Make It Yours", "Try It"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             stepper
             switch model.step {
             case 0: setUp
-            case 1: makeItYours
+            case 1: extras
+            case 2: makeItYours
             default: tryIt
             }
             footer
@@ -135,28 +324,52 @@ private struct WelcomeView: View {
         .padding(28)
         .padding(.top, 8)
         .frame(width: 580)
+        .background {
+            if let look = model.look {
+                (Theme(rawValue: look.theme) ?? .standard).backdrop(solidity: look.solidity)
+                    .ignoresSafeArea()   // up behind the title bar too
+            }
+        }
         .background(.regularMaterial)
+        .themed(model.look.flatMap { Theme(rawValue: $0.theme) } ?? .standard)
         .animation(.easeInOut(duration: 0.2), value: model.step)
-        .onAppear { model.check() }
+        .onAppear {
+            model.check()
+            model.checkSlowly()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if isOnScreen { model.checkSlowly() }
+        }
+        // A shortcut left half recorded would keep Hop's shortcuts paused and catch
+        // every key typed (closing the window stops it too; see AppDelegate).
+        .onChange(of: model.step) { model.settings?.stopRecording() }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 // The window is kept after it's closed, and so is this view; check only
                 // while it's on screen.
-                if NSApp.windows.contains(where: { $0 is WelcomeWindow && $0.isVisible }) { model.check() }
+                if isOnScreen { model.check() }
             }
         }
     }
 
-    /// "1 Set Up · 2 Make It Yours · 3 Try It", each one a button back to it.
+    private var isOnScreen: Bool { NSApp.windows.contains { $0 is WelcomeWindow && $0.isVisible } }
+
+    /// "1 Set Up · 2 Extras · 3 Make It Yours · 4 Try It", each one a button back to it.
     private var stepper: some View {
         HStack(spacing: 6) {
+            if model.isPreview {
+                Label("Preview; nothing here is changed", systemImage: "eye")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.purple)
+                Spacer()
+            }
             ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, name in
                 if index > 0 {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
                 }
                 Button {
-                    model.step = index
+                    go(to: index)
                 } label: {
                     Text("\(index + 1)  \(name)")
                         .font(.system(size: 11, weight: index == model.step ? .semibold : .regular))
@@ -174,42 +387,42 @@ private struct WelcomeView: View {
     @ViewBuilder private var setUp: some View {
         header
         section("Ask Claude needs") {
-            SetupRow(symbol: "terminal.fill", color: .orange, title: "Claude Code",
-                     detail: model.claude.map { "Found at \($0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))" }
-                        ?? "Ask Claude runs through it, signed in to your Claude account. Install it, then run claude once in Terminal to sign in.",
-                     done: model.claude != nil) {
+            SetupRow(symbol: "terminal.fill", color: .orange, title: "Claude Code", detail: claudeDetail,
+                     done: state.claudePath != nil && state.signIn != .signedOut) {
                 Menu("Set Up") {
-                    // Without Homebrew, its command would only fail; Claude Code's own
-                    // page has the other ways to install it.
-                    if model.hasHomebrew {
-                        Button("Copy the Install Command (Homebrew)", action: model.copyInstallCommand)
+                    if state.claudePath != nil {
+                        Button("Copy the Sign-In Command") { model.copySignInCommand() }
+                        Button("Check Again") { model.checkSignIn() }
+                    } else {
+                        // Without Homebrew, its command would only fail; Claude Code's own
+                        // page has the other ways to install it.
+                        if state.hasHomebrew {
+                            Button("Copy the Install Command (Homebrew)") { model.copyInstallCommand() }
+                        }
+                        Button("Open claude.com/claude-code") { model.openClaudePage() }
                     }
-                    Button("Open claude.com/claude-code") { NSWorkspace.shared.open(URL(string: "https://claude.com/claude-code")!) }
                     Divider()
-                    Button("It\u{2019}s Installed; Choose It\u{2026}", action: model.chooseClaude)
+                    Button(state.claudePath == nil ? "It\u{2019}s Installed; Choose It\u{2026}" : "Choose Another Copy\u{2026}") { model.chooseClaude() }
                 }
                 .fixedSize()
             }
             SetupRow(symbol: "rectangle.dashed.badge.record", color: .red, title: "Screen Recording",
-                     detail: model.screenAllowed ? "Claude can see the screen you ask about, and Copy Text from Screen works"
-                        : "So Claude can see what you\u{2019}re asking about. Just allowed it? Quit and reopen Hop from the menu bar.",
-                     done: model.screenAllowed) {
-                Button("Allow\u{2026}", action: model.allowScreen)
+                     detail: state.screenAllowed ? "Claude can see the screen you ask about, and Copy Text from Screen works"
+                        : state.screenAsked ? "Turned it on in System Settings? Hop has to relaunch to use it; setup opens again after."
+                        : "So Claude can see what you\u{2019}re asking about, and to copy text from the screen",
+                     done: state.screenAllowed) {
+                if state.screenAsked {
+                    Button("Relaunch Hop") { model.relaunch() }
+                } else {
+                    Button("Allow\u{2026}") { model.allowScreen() }
+                }
             }
             SetupRow(symbol: "accessibility", color: .blue, title: "Accessibility",
-                     detail: model.accessibilityAllowed ? "Paste into App, Explain Selection and window layouts work"
+                     detail: state.accessibilityAllowed ? "Paste into App, Explain Selection and window layouts work"
                         : "For Paste into App, Explain Selection and window layouts, which press keys and move windows for you",
-                     done: model.accessibilityAllowed) {
-                Button("Allow\u{2026}", action: model.allowAccessibility)
+                     done: state.accessibilityAllowed) {
+                Button("Allow\u{2026}") { model.allowAccessibility() }
             }
-        }
-        section("Works with") {
-            Text(model.integrations.isEmpty
-                 ? "Hop works on its own. If you install Daybook or Eclipse later, their commands show up by themselves."
-                 : "Found on this Mac: \(ListFormatter.localizedString(byJoining: model.integrations.map(\.name))). Their commands are in the launcher; Settings \u{25B8} Integrations turns any off.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         HStack(spacing: 6) {
             Image(systemName: "arrow.down.doc").foregroundStyle(.secondary)
@@ -218,6 +431,18 @@ private struct WelcomeView: View {
                 .buttonStyle(.link)
         }
         .font(.system(size: 12))
+    }
+
+    private var claudeDetail: String {
+        guard let path = state.claudePath else {
+            return "Ask Claude runs through it, signed in to your Claude account. Install it, then run claude once in Terminal to sign in."
+        }
+        let place = (path as NSString).abbreviatingWithTildeInPath
+        return switch state.signIn {
+        case .signedOut: "It\u{2019}s installed, but says it isn\u{2019}t signed in. Sign in once in Terminal."
+        case .signedIn: "Signed in, at \(place)"
+        case .unknown: "Found at \(place)"
+        }
     }
 
     private var header: some View {
@@ -247,7 +472,83 @@ private struct WelcomeView: View {
         }
     }
 
-    // MARK: 2. Make It Yours
+    // MARK: 2. Extras
+
+    @ViewBuilder private var extras: some View {
+        title("Extras", "None of this is needed. Allow what you\u{2019}ll use now, or Hop asks the first time you use it.")
+        section("Permissions") {
+            SetupRow(symbol: "mic.fill", color: .pink, title: "Ask out loud",
+                     detail: state.voice == .denied
+                        ? "Microphone or Speech Recognition is turned off for Hop in System Settings."
+                        : "\(talkHint) Uses the microphone and speech recognition.",
+                     done: state.voice == .allowed) {
+                Button(state.voice == .denied ? "Open Settings\u{2026}" : "Allow\u{2026}") { model.allowVoice() }
+            }
+            SetupRow(symbol: "bell.badge.fill", color: .red, title: "Notifications",
+                     detail: state.notifications == .denied
+                        ? "Turned off for Hop in System Settings. The menu bar hare still shows when Claude has answered."
+                        : "Tells you Claude has an answer when its window is closed",
+                     done: state.notifications == .allowed) {
+                Button(state.notifications == .denied ? "Open Settings\u{2026}" : "Allow\u{2026}") { model.allowNotifications() }
+            }
+        }
+        section("Folders") {
+            folderRow("Projects", "Where \u{201C}repo \u{2026}\u{201D} looks for git projects", path: state.projectsFolder) { model.chooseProjectsFolder() }
+            folderRow("Study notes", "Where Ask Claude saves notes, if you turn them on", path: state.notesFolder) { model.chooseNotesFolder() }
+        }
+        section("Works with") {
+            if state.integrations.isEmpty {
+                Text("Hop works on its own. If you install Daybook or Eclipse later, their commands show up by themselves.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Found on this Mac. Turn off any whose commands you don\u{2019}t want.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3), alignment: .leading, spacing: 8) {
+                    ForEach(state.integrations, id: \.self) { integration in
+                        Toggle(integration.name, isOn: Binding(get: { !state.integrationsOff.contains(integration) },
+                                                              set: { model.setIntegration(integration, on: $0) }))
+                            .toggleStyle(.checkbox)
+                            .help(integration.adds)
+                    }
+                }
+            }
+        }
+        // Hop Dev is rebuilt, not updated.
+        if !Build.isDev || model.isPreview {
+            section("Updates") {
+                Toggle("Install updates automatically, when no Hop window is open",
+                       isOn: Binding(get: { state.autoUpdate }, set: { model.setAutoUpdate($0) }))
+                    .toggleStyle(.checkbox)
+            }
+        }
+    }
+
+    private var talkHint: String {
+        (Shortcuts.load()[.talk] ?? nil) == nil ? "Ask Claude by speaking: click the microphone in its window."
+            : "Hold \(Shortcuts.display(.talk)) and ask Claude by speaking."
+    }
+
+    private func folderRow(_ name: String, _ detail: String, path: String, choose: @escaping () -> Void) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 13))
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Text(path)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button("Choose\u{2026}", action: choose)
+                .accessibilityLabel("Choose the \(name) folder")
+        }
+    }
+
+    // MARK: 3. Make It Yours
 
     @ViewBuilder private var makeItYours: some View {
         title("Make it yours", "Your shortcuts and how Hop looks. All of this is in Settings later too.")
@@ -265,9 +566,10 @@ private struct WelcomeView: View {
                         }
                         .monospacedDigit()
                         .frame(minWidth: 130)
+                        .disabled(model.isPreview)   // these are the real shortcuts
                     }
                 }
-                if let message = settings.recordingMessage {
+                if let message = settings.recordingMessage, !model.isPreview {
                     Text(message).font(.system(size: 11)).foregroundStyle(.orange)
                 }
             }
@@ -290,21 +592,27 @@ private struct WelcomeView: View {
                     }
                 }
                 LauncherPreview(theme: Theme(rawValue: themeName) ?? .standard, solidity: solidity)
+                    // Not the window's: a theme that's always dark would darken this one too.
+                    .environment(\.colorScheme, scheme)
             }
+            Text("Setup takes on your theme too, once you click Continue.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
         }
+        .disabled(model.isPreview)   // and the real theme
     }
 
     /// Spotlight has ⌘Space until it's turned off; then Hop can take it.
     @ViewBuilder private var commandSpaceRow: some View {
-        if model.launcherIsCommandSpace {
+        if state.launcherIsCommandSpace {
             SetupRow(symbol: "command", color: .gray, title: "\u{2318}Space opens Hop",
-                     detail: model.spotlightHasCommandSpace
+                     detail: state.spotlightHasCommandSpace
                         ? "Spotlight still has it too, and gets it first: turn off Show Spotlight search in Keyboard Shortcuts \u{25B8} Spotlight."
                         : "Like Spotlight did. Spotlight is still in the menu bar.",
-                     done: !model.spotlightHasCommandSpace) {
+                     done: !state.spotlightHasCommandSpace) {
                 Button("Open Keyboard Shortcuts\u{2026}") { model.openKeyboardShortcuts() }
             }
-        } else if model.spotlightHasCommandSpace {
+        } else if state.spotlightHasCommandSpace {
             SetupRow(symbol: "command", color: .gray, title: "Use \u{2318}Space for Hop?",
                      detail: "Spotlight has it now. In Keyboard \u{25B8} Keyboard Shortcuts\u{2026} \u{25B8} Spotlight, turn off Show Spotlight search, then come back here.",
                      done: false) {
@@ -319,7 +627,7 @@ private struct WelcomeView: View {
         }
     }
 
-    // MARK: 3. Try It
+    // MARK: 4. Try It
 
     @ViewBuilder private var tryIt: some View {
         title("Try it", "Press \(Shortcuts.display(.launcher)) anywhere, or click one of these to see what it does.")
@@ -345,10 +653,21 @@ private struct WelcomeView: View {
                 }
             }
         }
-        Text("\u{2318}K on any result shows everything else it can do. Extensions add your own commands: Settings \u{25B8} Extensions.")
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+        section("Good to know") {
+            tip("\u{2318}K", "Everything else a result can do: pin it to the menu bar, give it an alias or its own shortcut")
+            tip("\u{2318}1\u{2013}9", "Runs one of the first nine results")
+            tip("\u{2318}/", "Lists every key, while the launcher is open")
+            Text("Extensions add your own commands: Settings \u{25B8} Extensions.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func tip(_ key: String, _ what: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            KeyCap(key).frame(width: 56, alignment: .leading)
+            Text(what).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: Parts
@@ -358,23 +677,23 @@ private struct WelcomeView: View {
             if model.step == 0 {
                 // A closure, not `set: model.setLaunchAtLogin`: Swift 6.3 (CI's Xcode 26.6)
                 // crashes generating the thunk for a main-actor method passed as a setter.
-                Toggle("Open Hop at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+                Toggle("Open Hop at login", isOn: Binding(get: { state.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                     .toggleStyle(.checkbox)
             } else {
-                Button("Back") { model.step -= 1 }
+                Button("Back") { go(to: model.step - 1) }
             }
             Spacer()
             Button("Settings\u{2026}", action: model.openSettings)
             if model.step < Self.steps.count - 1 {
-                Button("Continue") { model.step += 1 }
-                    .buttonStyle(.glassProminent)
+                Button("Continue") { go(to: model.step + 1) }
+                    .buttonStyle(ThemedProminentButtonStyle())
                     .keyboardShortcut(.defaultAction)
             } else {
                 Button("Get Started") {
                     model.close()
                     model.openLauncher("")
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(ThemedProminentButtonStyle())
                 .keyboardShortcut(.defaultAction)
             }
         }
