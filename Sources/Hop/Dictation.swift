@@ -34,8 +34,10 @@ final class Dictation {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         // The tap runs on an audio thread; the request takes buffers from any thread.
+        // @Sendable here and below: without it Swift takes these callbacks for main-actor
+        // code, and stops Hop the moment one arrives on another thread.
         nonisolated(unsafe) let feed = request
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { @Sendable buffer, _ in
             feed.append(buffer)
         }
         do {
@@ -47,7 +49,7 @@ final class Dictation {
         }
         self.engine = engine
         self.request = request
-        task = recognizer.recognitionTask(with: request) { result, _ in
+        task = recognizer.recognitionTask(with: request) { @Sendable result, _ in
             guard let text = result?.bestTranscription.formattedString else { return }
             Task { @MainActor in heard(text) }
         }
@@ -64,9 +66,10 @@ final class Dictation {
         task = nil
     }
 
-    private static func allowed() async -> Bool {
+    /// Asks for both permissions, the first time; after that it's the saved answer.
+    static func allowed() async -> Bool {
         let speech = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status == .authorized) }
         }
         let microphone = await AVCaptureDevice.requestAccess(for: .audio)
         return speech && microphone

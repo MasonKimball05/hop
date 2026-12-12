@@ -22,6 +22,7 @@ final class UpdateModel {
     @ObservationIgnored var install: () -> Void = {}
     @ObservationIgnored var later: () -> Void = {}
     @ObservationIgnored var skip: () -> Void = {}
+    @ObservationIgnored lazy var openReleasePage: () -> Void = { [release] in NSWorkspace.shared.open(release.pageURL) }
 
     init(release: Updates.Release, problem: String?) {
         self.release = release
@@ -29,7 +30,6 @@ final class UpdateModel {
         self.problem = problem
     }
 
-    func openReleasePage() { NSWorkspace.shared.open(release.pageURL) }
 }
 
 final class UpdateWindow: NSWindow {

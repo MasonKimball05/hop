@@ -26,18 +26,19 @@ enum Diagnostics {
         log.error("Quit unexpectedly last time (Hop \(crash.version ?? "?")): \(crash.file.lastPathComponent)")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
-            offerReport(crash)
+            if offerReport() { reportProblem(crash: crash) }
         }
     }
 
-    private static func offerReport(_ crash: CrashReports.Report) {
+    /// Asks whether to report a crash; true for yes.
+    static func offerReport() -> Bool {
         let alert = NSAlert()
         alert.messageText = "Hop quit unexpectedly last time"
         alert.informativeText = "Sorry about that. Reporting it on GitHub helps get it fixed: Hop fills in its version and your Mac\u{2019}s, and shows you the crash report and its log to attach if you like."
         alert.addButton(withTitle: "Report a Problem\u{2026}")
         alert.addButton(withTitle: "Not Now")
         NSApp.activate()
-        if alert.runModal() == .alertFirstButtonReturn { reportProblem(crash: crash) }
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// Opens a new GitHub issue with the versions filled in, and shows the log (and the

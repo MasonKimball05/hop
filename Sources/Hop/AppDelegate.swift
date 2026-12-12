@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindow: NSWindow?
     private var welcomeWindow: WelcomeWindow?
     private let welcome = WelcomeModel()
+    /// Hop Dev's Setup Screens menu.
+    private lazy var setupPreviews = SetupPreviews(settings: settings)
     private let errorWatcher = ErrorWatcher()
     private let focus = FocusTimer()
     private let eclipseWatcher = EclipseWatcher()
@@ -69,6 +71,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         askPanel = AskPanel(rootView: AskView(model: ask))
         ask.close = { [weak self] in self?.askPanel.orderOut(nil) }
         ask.isPanelVisible = { [weak self] in self?.askPanel.isVisible ?? false }
+        ask.findNeed = { await SetupCheck.askNeed() }
+        ask.openSetup = { [weak self] in
+            // The Ask window floats, so it would cover the setup window.
+            self?.askPanel.orderOut(nil)
+            self?.welcome.step = 0
+            self?.showWelcome()
+        }
         ask.statusChanged = { [weak self] in self?.updateStatusItem() }
         ask.repliedWhileHidden = { [weak self] isError in self?.notifyReply(isError: isError) }
         UNUserNotificationCenter.current().delegate = self
@@ -154,7 +163,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       "Another app has claimed: \(names). Pick different keys in Hop\u{2019}s Settings; everything also works from the menu bar icon.")
         }
         let newInstall = !UserDefaults.standard.bool(forKey: WelcomeWindow.shownKey)
-        if newInstall { showWelcome() }
+        // Relaunched partway through setup, for Screen Recording: carry on with it.
+        let resume = UserDefaults.standard.bool(forKey: WelcomeWindow.resumeKey)
+        UserDefaults.standard.removeObject(forKey: WelcomeWindow.resumeKey)
+        if newInstall || resume { showWelcome() }
         WhatsNewWindow.showIfUpdated(isNewInstall: newInstall)
 
         // An automatic update waits until no window of Hop's is open and Claude isn't
@@ -246,8 +258,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showWelcome() {
         UserDefaults.standard.set(true, forKey: WelcomeWindow.shownKey)
-        if welcomeWindow == nil { welcomeWindow = WelcomeWindow(model: welcome) }
-        if welcomeWindow?.isVisible != true { welcome.step = 0 }
+        if welcomeWindow == nil {
+            let window = WelcomeWindow(model: welcome)
+            stopRecordingOnClose(window)
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+                UserDefaults.standard.removeObject(forKey: WelcomeWindow.resumeKey)
+            }
+            welcomeWindow = window
+        }
+        if welcomeWindow?.isVisible != true { welcome.restart() }
         bringForward(welcomeWindow)
     }
 
@@ -289,9 +308,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.backgroundColor = .clear
             window.isReleasedWhenClosed = false
             window.center()
+            stopRecordingOnClose(window)
             settingsWindow = window
         }
         bringForward(settingsWindow)
+    }
+
+    /// Closing a window with a shortcut half recorded gives up on it. These windows are
+    /// kept when closed, so their views' onDisappear can't be relied on for it.
+    private func stopRecordingOnClose(_ window: NSWindow) {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settings.stopRecording() }
+        }
     }
 
     /// Shows one of Hop's windows in front and ready for typing. Hop has no Dock icon
@@ -656,6 +684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         if Build.isDev {
             menu.addItem(withTitle: Build.description, action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(setupPreviews.menuItem())
             menu.addItem(.separator())
         }
         errorItem = menu.addItem(withTitle: "Explain Error", action: #selector(explainErrorFromMenu), keyEquivalent: "")
@@ -696,7 +725,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Hop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
+        // Not one with a submenu: its target is the submenu, and changing it turns it off.
+        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) && !item.hasSubmenu { item.target = self }
         menu.delegate = self
         statusItem.menu = menu
     }
@@ -751,6 +781,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// opened launcher, looked up now so it's the result as it is today.
     private func runResult(_ key: String) {
         if panel.isVisible { hidePanel() }
+        // Not the launcher being opened, so what it would pick up from stays.
+        let leftOff = model.leftOff
+        defer { if !panel.isVisible { model.leftOff = leftOff } }
         model.didOpen()
         guard let row = model.rows(forKeys: [key]).first, let action = row.action else {
             Toast.show("That result isn\u{2019}t here any more", symbol: "questionmark.circle")

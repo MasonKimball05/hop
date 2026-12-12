@@ -125,6 +125,8 @@ extension LauncherModel {
             guard let letter = characters, !letter.isEmpty else { return true }
             record { try $0.setQuickKey(letter, for: key) } done: { "\u{2325}\(letter.uppercased()) runs \(title) in the launcher" }
             return true
+        case .setAlias:
+            return false // everything types, quick keys' letters included
         default: break
         }
 

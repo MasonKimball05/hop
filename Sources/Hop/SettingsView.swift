@@ -43,10 +43,24 @@ final class SettingsModel {
         taken = applyShortcuts()
     }
 
+    /// Hop's own shortcuts as they shipped. A result given one of them since gives it
+    /// up, and the footer says so: both can't have it, and Hop's would win silently.
     func resetToDefaults() {
         stopRecording()
+        recordingMessage = nil
         shortcuts = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, .some($0.defaultShortcut)) })
         Shortcuts.save(shortcuts)
+        var bindings = Bindings.load()
+        let defaults = Set(ShortcutAction.allCases.map(\.defaultShortcut))
+        let given = bindings.shortcuts.filter { defaults.contains($0.value) }
+        if !given.isEmpty {
+            for key in given.keys { try? bindings.setShortcut(nil, for: key) }
+            bindings.save()
+            bindingsChanged()
+            let names = titles(Array(given.keys))
+            let lost = given.map { "\(names[$0.key] ?? "A result") (\($0.value.display))" }.sorted()
+            recordingMessage = "These gave their shortcut back to Hop: \(lost.joined(separator: ", "))."
+        }
         taken = applyShortcuts()
     }
 
@@ -93,10 +107,14 @@ final class SettingsModel {
     }
 
     /// Sets a shortcut without recording it (setup's "Use ⌘Space for Hop"), unless
-    /// another of Hop's actions already has it.
+    /// another of Hop's actions, or a result, already has it.
     func assign(_ action: ShortcutAction, _ shortcut: Shortcut) {
         if let other = shortcuts.first(where: { $0.key != action && $0.value == shortcut })?.key {
             recordingMessage = "\(shortcut.display) is already \(other.title)."
+            return
+        }
+        if Bindings.load().shortcuts.values.contains(shortcut) {
+            recordingMessage = "\(shortcut.display) already runs one of your results (Settings \u{25B8} Launcher)."
             return
         }
         shortcuts[action] = .some(shortcut)

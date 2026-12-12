@@ -13,6 +13,13 @@ public enum ClaudeCLI {
         return candidates.compactMap { $0 }.first { !$0.isEmpty && isExecutable($0) }.map { URL(filePath: $0) }
     }
 
+    /// The environment to run the CLI in. A Claude Code session's variables (if Hop was
+    /// started from one) would make it act as a child of that session instead of using
+    /// its own sign-in.
+    public static func environment(_ current: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        current.filter { !$0.key.hasPrefix("CLAUDE") }
+    }
+
     public static let systemPrompt = """
         You are running inside Hop, a Mac launcher, as a helper the user can ask about \
         what they're doing. Each message may include a screenshot of their screen as it \
