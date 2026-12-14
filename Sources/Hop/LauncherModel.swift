@@ -100,6 +100,8 @@ final class LauncherModel {
         var copyText: String?
         /// A file or app, which can be dragged out of the list.
         var fileURL: URL?
+        /// A heading above this row, the first of its group.
+        var section: String?
     }
 
     struct RowAction: Identifiable {
@@ -135,6 +137,8 @@ final class LauncherModel {
     /// The ⌘K list for the selected row.
     var actionsShown = false
     var actionSelection = 0
+    /// Where that list is, from the launcher's top left.
+    @ObservationIgnored var actionsFrame = CGRect.zero
     /// Bumped every time the panel opens, so the view can refocus the field.
     private(set) var openCount = 0
     /// Aliases, quick keys and shortcuts given to results.
@@ -182,6 +186,8 @@ final class LauncherModel {
     var askAboutArea: () -> Void = {}
     var findDeadlines: () -> Void = {}
     var explainError: () -> Void = {}
+    var isWatchingErrors: () -> Bool = { false }
+    var watchErrors: (Bool) -> Void = { _ in }
     var openSettings: () -> Void = {}
     var showWelcome: () -> Void = {}
     /// Pauses (true) and restores Hop's global shortcuts while keys are recorded.
@@ -194,6 +200,12 @@ final class LauncherModel {
     // Feature state, used by the extensions.
     var apps: [AppEntry] = []
     var usage: UsageCounts
+    /// What suggestions are learned from; nil (as in tests) learns nothing.
+    @ObservationIgnored var habitStore: HabitStore?
+    @ObservationIgnored var suggestions = Suggestions()
+    /// Installed apps by real path, and the kind of work each is for.
+    @ObservationIgnored var appKeys: [String: String] = [:]
+    @ObservationIgnored var workflows: [String: AppWorkflow] = [:]
     var clipboard = ClipboardHistory()
     var homebaseApps: [HomebaseClient.App] = []
     var checkupReport: CheckupClient.Report?
@@ -227,6 +239,7 @@ final class LauncherModel {
         usage = UsageCounts(UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int] ?? [:])
         apps = AppIndex.scan()
         loadQuicklinks()
+        describeApps()
     }
 
     var selectedRow: Row? { rows.indices.contains(selection) ? rows[selection] : nil }
@@ -273,6 +286,7 @@ final class LauncherModel {
         Integrations.refresh()
         ExtensionStore.reload()
         if Integrations.isOn(.eclipse) { loadEclipse() } else { eclipse = nil; eclipseSaved = nil }
+        updateSuggestions()
         refresh()
         // Pick up newly installed apps without slowing down the open itself: the scan
         // (about 8 ms) runs off the main thread.
@@ -280,6 +294,7 @@ final class LauncherModel {
             let scanned = await Task.detached(priority: .userInitiated) { AppIndex.scan() }.value
             guard scanned != apps else { return }
             apps = scanned
+            describeApps()
             if mode == .search { refreshKeepingSelection() }
         }
         if let back { pickUp(back) }
@@ -441,6 +456,12 @@ final class LauncherModel {
             Command(name: "Ask About Area", subtitle: "Drag over part of the screen (an equation, a diagram) and ask Claude about it; \(Shortcuts.display(.askArea))", symbol: "rectangle.dashed.and.paperclip") { $0.askAboutArea() },
             Command(name: "Copy Text from Screen", subtitle: "Drag over anything (a PDF, a video, an image) and copy its text; \(Shortcuts.display(.copyText))", symbol: "text.viewfinder") { $0.copyTextFromScreen() },
             Command(name: "Explain Error", subtitle: "The error the error helper spotted in your terminal or IDE (turn it on in the menu bar)", symbol: "exclamationmark.bubble") { $0.hide(); $0.explainError() },
+            Command(name: Self.watchErrorsCommand, subtitle: isWatchingErrors()
+                ? "On: the hare turns orange when your terminal or IDE shows an error. Return turns it off"
+                : "The hare turns orange when your terminal or IDE shows an error, ready for Claude to explain", symbol: "ant") {
+                $0.hide()
+                $0.watchErrors(!$0.isWatchingErrors())
+            },
             Command(name: "Eclipse Tabs", subtitle: "Switch to any tab in any Space: type \u{201C}tab canvas\u{201D}", symbol: "safari", needs: .eclipse, fills: "tab ") { $0.query = "tab " },
             Command(name: "Eclipse Spaces", subtitle: "Switch Eclipse to a Space: type \u{201C}space school\u{201D}", symbol: "square.stack.3d.up", needs: .eclipse, fills: "space ") { $0.query = "space " },
             Command(name: "Ask About Eclipse Page", subtitle: "The page you\u{2019}re on in Eclipse, all of its text, attached to Ask Claude", symbol: "sparkles.rectangle.stack", needs: .eclipse) { $0.hide(); $0.askAboutPage() },
@@ -584,14 +605,23 @@ final class LauncherModel {
         candidates += extensionCommands.map(Candidate.extensionCommand)
         if !empty { candidates += quicklinks.map(Candidate.link) + snippets.map(Candidate.snippet) }
         let ranked: [Candidate] = empty
-            // Nothing typed yet: lead with the commands, then the most used apps.
+            // Nothing typed yet: after the pins and suggestions, the commands, then the
+            // most used apps.
             ? commands.map(Candidate.command) + extensionCommands.map(Candidate.extensionCommand) + Ranking.rank(apps.map(Candidate.app), query: "", name: \.name, key: \.key, usage: usage, limit: 40)
-            : Ranking.rank(candidates, query: text, name: \.name, key: \.key, usage: usage, limit: 40)
+            : Ranking.rank(candidates, query: text, name: \.name, key: \.key, usage: usage, extra: suggestions.boosts, limit: 40)
         var found = ranked.map(row(for:))
         // An alias typed exactly: its result first.
         if let key = bindings.key(forAlias: text), let aliased = rows(forKeys: [key]).first {
             found.removeAll { $0.id == key }
             out.insert(aliased, at: 0)
+        }
+        if empty {
+            let leading = leadingRows()
+            let shown = Set(leading.map(\.id))
+            found.removeAll { shown.contains($0.id) }
+            if !found.isEmpty { found[0].section = "Commands" }
+            if let app = found.firstIndex(where: { $0.id.hasPrefix("app:") }) { found[app].section = "Apps" }
+            out += leading
         }
         out += found
         out += eclipseRows.trailing
@@ -677,6 +707,7 @@ final class LauncherModel {
     // MARK: Shared helpers
 
     func record(_ key: String) {
+        habitStore?.chose(key)
         usage.record(key)
         UserDefaults.standard.set(usage.counts, forKey: Self.usageKey)
     }

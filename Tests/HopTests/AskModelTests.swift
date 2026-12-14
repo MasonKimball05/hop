@@ -13,7 +13,11 @@ private let fakeClaude = #"""
 #!/bin/bash
 resume=""
 args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == "--resume" ]] && resume="${args[i+1]}"; done
+for ((i = 0; i < ${#args[@]}; i++)); do
+  [[ "${args[i]}" == "--resume" ]] && resume="${args[i+1]}"
+  [[ "${args[i]}" == "--model" ]] && model="${args[i+1]}"
+  [[ "${args[i]}" == "--effort" ]] && effort="${args[i+1]}"
+done
 if [[ "$resume" == missing* ]]; then
   echo "No conversation found with session ID: $resume" >&2
   exit 1
@@ -30,7 +34,12 @@ while IFS= read -r line; do
     echo '{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate. API Error: 401","session_id":"'"$session"'"}'
     continue
   fi
+  if [[ "$text" == *"/compact"* ]]; then
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"'"$session"'"}'
+    continue
+  fi
   reply="turn $turn: ${text:0:60}"
+  [[ "$text" == "which model"* || "$text" == "Answer my most recent"* ]] && reply="$model $effort resumed:${resume:+yes}"
   reply=${reply//\\/}
   reply=${reply//\"/}
   echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$reply"'"}}}'
@@ -56,7 +65,8 @@ private struct Harness {
         try fakeClaude.write(to: fake, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         let shot = Self.shot()
-        model = AskModel(setup: .init(folder: folder.appending(path: "Ask"), claude: fake, capture: { _ in
+        let defaults = UserDefaults(suiteName: folder.lastPathComponent)!
+        model = AskModel(setup: .init(folder: folder.appending(path: "Ask"), claude: fake, defaults: defaults, capture: { _ in
             try? await Task.sleep(for: captureDelay)
             return shot
         }, readText: { _, _ in
@@ -96,6 +106,7 @@ private struct Harness {
         model.stopWatching()
         model.stop()
         model.newChat()
+        model.setup.defaults.removePersistentDomain(forName: folder.lastPathComponent)
         try? FileManager.default.removeItem(at: folder)
     }
 }
@@ -113,6 +124,136 @@ private func eventually(_ seconds: Double = 10, _ condition: () -> Bool) async -
 
 @MainActor
 @Suite struct AskModelTests {
+    // MARK: "/" commands
+
+    @Test func changingTheModelCarriesOnTheConversationWithIt() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.send("hello")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply != nil })
+        ask.model.draft = "/mod"
+        #expect(ask.model.commandMatches.map(\.title) == ["/model"])
+        ask.model.submit() // goes on to its options
+        #expect(ask.model.draft == "/model " && ask.model.commandMatches.count == 5)
+        #expect(ask.model.commandMatches.filter(ask.model.isCurrent).map(\.title) == ["default"])
+        ask.model.draft = "/model op"
+        ask.model.submit()
+        #expect(ask.model.draft.isEmpty && ask.model.messages.last?.text == "Model: Opus")
+        ask.model.send("/effort low")
+        ask.model.send("which model")
+        #expect(await eventually { ask.lastReply == "opus low resumed:yes" }, "\(ask.state)")
+        #expect(await eventually { !ask.model.isRunning })
+        ask.model.send("/model default")
+        ask.model.send("/effort default")
+        ask.model.send("which model")
+        #expect(await eventually { ask.lastReply == "  resumed:yes" }, "\(ask.lastReply ?? "") \(ask.state)")
+        #expect(ask.errors.isEmpty)
+    }
+
+    @Test func claudeCodesOwnCommandsGoToItWithoutAScreenshot() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.send("/cost")
+        #expect(await eventually { ask.lastReply == "turn 1: /usage" }, "\(ask.state)")
+        #expect(ask.model.messages.first?.withScreen == false)
+        #expect(await eventually { !ask.model.isRunning })
+        ask.model.send("/compact keep the formulas")
+        #expect(await eventually { ask.model.messages.last?.text == "Conversation compacted" }, "\(ask.state)")
+        #expect(await eventually { !ask.model.isRunning })
+        ask.model.send("/model haiku")
+        ask.model.send("/compact")
+        #expect(!ask.model.isRunning && ask.errors.count == 1)
+    }
+
+    @Test func retryingWithAnotherModelIsJustForThatAnswer() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.send("/retry same")
+        #expect(ask.errors.count == 1)
+        ask.model.send("/model haiku")
+        ask.model.send("what is this?")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply != nil })
+        #expect(ask.model.retryable != nil)
+        ask.model.send("/retry opus")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply == "opus  resumed:yes" }, "\(ask.state)")
+        #expect(ask.model.messages.last { $0.role == .user }?.text == "Try again with Opus")
+        #expect(ask.model.messages.filter { $0.role == .claude }.count == 2)
+        ask.model.send("which model")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply == "haiku  resumed:yes" }, "\(ask.state)")
+        // A command's output isn't something to retry.
+        ask.model.send("/usage")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply?.contains("/usage") == true })
+        #expect(ask.model.retryable == nil)
+    }
+
+    @Test func arrowsBringBackEarlierQuestions() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        #expect(!ask.model.recall(1))
+        for question in ["first", "second"] {
+            ask.model.send(question)
+            #expect(await eventually { !ask.model.isRunning && ask.lastReply?.contains(question) == true })
+        }
+        ask.model.retry()
+        #expect(await eventually { !ask.model.isRunning && ask.model.messages.count == 6 }, "\(ask.state)")
+        ask.model.recall(1)
+        #expect(ask.model.draft == "second")
+        ask.model.recall(1)
+        #expect(ask.model.draft == "first")
+        ask.model.recall(1)
+        #expect(ask.model.draft == "first")
+        ask.model.recall(-1)
+        ask.model.recall(-1)
+        #expect(ask.model.draft.isEmpty && !ask.model.recall(-1))
+        // Once it's edited, the arrows move the cursor as usual.
+        ask.model.recall(1)
+        ask.model.draft += "!"
+        #expect(!ask.model.recall(1) && ask.model.draft == "second!")
+    }
+
+    @Test func mistypedCommandsStayInTheFieldAndNothingIsSent() throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.draft = "/modle opus"
+        ask.model.submit()
+        #expect(ask.model.draft == "/modle opus" && !ask.model.isRunning && ask.errors.count == 1)
+        ask.model.send("/model --tools")
+        #expect(ask.errors.count == 2 && ask.model.setup.defaults.string(forKey: AskModel.modelKey) == nil)
+    }
+
+    @Test func theCommandListMovesFillsInAndCloses() throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.draft = "/co"
+        ask.model.moveCommandSelection(-1)
+        #expect(ask.model.commandSelection == 0)
+        ask.model.moveCommandSelection(1)
+        ask.model.completeCommand()
+        #expect(ask.model.draft == "/context " && ask.model.commandSelection == 0)
+        ask.model.draft = "/"
+        ask.model.commandsClosed = true
+        ask.model.draft = "/c"
+        #expect(ask.model.commandMatches.isEmpty)
+        ask.model.draft = ""
+        ask.model.draft = "/"
+        #expect(ask.model.commandMatches.count == SlashCommand.allCases.count)
+    }
+
+    @Test func exportCopiesTheConversation() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        var copied: String?
+        ask.model.writeClipboard = { copied = $0 }
+        ask.model.send("/export")
+        #expect(copied == nil && ask.errors.count == 1)
+        ask.model.send("hello")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply != nil })
+        ask.model.send("/export")
+        #expect(copied == "**You:** hello\n\n**Claude:** turn 1: hello")
+        ask.model.send("/new")
+        #expect(ask.model.messages.isEmpty)
+    }
+
     @Test func followUpsGoToTheSameRunningCLI() async throws {
         let ask = try Harness()
         defer { ask.cleanUp() }

@@ -82,16 +82,16 @@ import Testing
         model.query = "left half"
         model.refresh()
         model.selection = model.rows.firstIndex { $0.title == "Left Half" } ?? 0
-        #expect(model.selectedActions.map(\.title).contains("Unpin from Menu Bar"))
+        #expect(model.selectedActions.map(\.title).contains("Unpin"))
         model.query = "maximize window"
         model.refresh()
         model.selection = model.rows.firstIndex { $0.title == "Maximize Window" } ?? 0
-        #expect(model.selectedActions.map(\.title).contains("Pin to Menu Bar"))
+        #expect(model.selectedActions.map(\.title).contains("Pin"))
         // Answers to what was typed can't be pinned.
         model.query = "2+2"
         model.refresh()
         model.selection = model.rows.firstIndex { $0.id == "answer" } ?? 0
-        #expect(!model.selectedActions.map(\.title).contains("Pin to Menu Bar"))
+        #expect(!model.selectedActions.map(\.title).contains("Pin"))
     }
 }
 

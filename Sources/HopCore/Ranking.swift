@@ -23,8 +23,9 @@ public struct UsageCounts: Sendable {
 
 /// Fuzzy-matches named items against a query and orders them best first.
 public enum Ranking {
+    /// `extra` adds to a match's score: a little for what's likely wanted now.
     public static func rank<T>(_ items: [T], query: String, name: (T) -> String, key: (T) -> String,
-                               usage: UsageCounts, limit: Int = 50) -> [T] {
+                               usage: UsageCounts, extra: [String: Int] = [:], limit: Int = 50) -> [T] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             // No query: most used first, then alphabetical.
@@ -35,7 +36,7 @@ public enum Ranking {
         }
         var scored: [(item: T, score: Int)] = items.compactMap { item in
             guard let s = FuzzyMatcher.score(trimmed, in: name(item)) else { return nil }
-            return (item, s + usage.boost(key(item)))
+            return (item, s + usage.boost(key(item)) + (extra[key(item)] ?? 0))
         }
         // Nothing (or next to nothing) matched: try near misses, for a typo.
         if scored.count < 3 {

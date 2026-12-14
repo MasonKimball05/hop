@@ -21,15 +21,17 @@ public enum ClaudeCLI {
     }
 
     public static let systemPrompt = """
-        You are running inside Hop, a Mac launcher, as a helper the user can ask about \
+        You are Claude, running inside Hop, a Mac launcher, as a helper the user can ask about \
         what they're doing. Each message may include a screenshot of their screen as it \
-        is right now (Hop's own window is left out). Answer like a friend looking over \
+        is right now (Hop's own window is left out). They can ask about anything, on the \
+        screen or not; just answer it. Answer like a friend looking over \
         their shoulder: short and specific, one step at a time, naming the actual buttons, \
         menus and labels you can see and where they are. If the screenshot doesn't show \
         what they need, say what to open or scroll to. You can't click or type for them, \
         and you have no tools, so don't offer to run anything. Hop shows Markdown but \
         can't typeset LaTeX, so write math with Unicode: x², √(x+1), ∫ f(x) dx, π, ≤, \
-        and a/b or (a+b)/(c+d) for fractions.
+        and a/b or (a+b)/(c+d) for fractions. The window is narrow, so keep tables to a few \
+        short columns.
         """
 
     /// Added to the system prompt while tutor mode is on: for studying, where the point
@@ -44,21 +46,42 @@ public enum ClaudeCLI {
         theirs.
         """
 
+    /// What Ask Claude leaves out of the user's own Claude Code setup. Their sign-in and
+    /// default model still apply, which is why this doesn't skip their settings entirely.
+    /// - Auto-memory: Hop keeps the conversation itself, and "remember this" would make
+    ///   Claude stop to try saving a memory file first.
+    /// - Hooks and the advisor model: set up for coding, they'd add waiting and usage.
+    static let settings = #"{"autoMemoryEnabled":false,"disableAllHooks":true,"advisorModel":""}"#
+
+    /// For Retry: a second answer to the question before. The screenshot that went with it
+    /// is still in the conversation, so nothing is sent again.
+    /// The question is quoted: told only "my previous question", Claude sometimes took the
+    /// one before it.
+    public static func retryPrompt(_ question: String) -> String {
+        """
+        Answer my most recent question again, from scratch, looking again at anything I sent \
+        with it. Don't mention your earlier answer or this request. The question was:
+
+        \(question)
+        """
+    }
+
     /// Arguments for one turn. `--tools ""` keeps it advice-only (it can't run commands
     /// or touch files) and `--strict-mcp-config` skips starting MCP servers, which is
     /// most of the CLI's startup time. The system prompt is sent every turn, so tutor
     /// mode can change partway through a conversation.
     /// `persist: false` is for one-off requests (reading due dates) that shouldn't be
     /// saved as a conversation.
-    public static func arguments(resuming sessionID: String?, model: String?, tutor: Bool = false, persist: Bool = true) -> [String] {
+    public static func arguments(resuming sessionID: String?, model: String?, effort: String? = nil, tutor: Bool = false, persist: Bool = true) -> [String] {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages",
                     "--tools", "", "--strict-mcp-config",
-                    // Hop keeps the conversation itself. With Claude Code's auto-memory on,
-                    // "remember this" makes it stop to try saving a memory file first.
-                    "--settings", #"{"autoMemoryEnabled":false}"#,
-                    "--append-system-prompt", tutor ? systemPrompt + "\n\n" + tutorPrompt : systemPrompt]
+                    "--settings", settings,
+                    // In place of Claude Code's own, which is about software engineering and
+                    // made some models turn down other questions.
+                    "--system-prompt", tutor ? systemPrompt + "\n\n" + tutorPrompt : systemPrompt]
         if let model, !model.isEmpty { args += ["--model", model] }
+        if let effort, !effort.isEmpty { args += ["--effort", effort] }
         if !persist { args.append("--no-session-persistence") }
         if let sessionID { args += ["--resume", sessionID] }
         return args

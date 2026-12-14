@@ -11,6 +11,18 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.1.0", items: [
+            "Right-click any result for everything it can do, the same list as \u{2318}K",
+            "Hop suggests what you\u{2019}re likely to want: it learns which apps you use at what time of day and together. With VS Code in front, that\u{2019}s GitHub Desktop, your other editors, Ask Claude and Watch for Coding Errors to begin with",
+            "Say which apps go together in Settings \u{25B8} Launcher \u{25B8} Related apps, and they\u{2019}re suggested while one of them is open",
+            "What it learns is counts kept on this Mac, never sent anywhere; turn it off or make it forget in Settings \u{25B8} Launcher \u{25B8} Suggestions",
+            "Pinned results now lead the launcher too, not just the menu bar menu",
+            "Watch for Coding Errors can be turned on and off from the launcher",
+            "Type / in Ask Claude for commands, many of them Claude Code\u{2019}s own: /model and /effort to change who answers and how hard they think, /usage, /context, /compact, /clear and more. The list narrows as you type",
+            "Ask Claude shows tables as tables",
+            "Retry asks for an answer again, with another Claude if you like, and \u{2191} brings back your earlier questions",
+            "Ask Claude no longer picks up Claude Code\u{2019}s coding instructions, or your hooks and advisor, so each question uses less and it won\u{2019}t say it\u{2019}s only here for software",
+        ]),
         Entry(version: "1.0.1", items: [
             "Asking Claude out loud no longer makes Hop quit",
             "Setup has an Extras step: the microphone, notifications, your projects and notes folders, what Hop works with, and automatic updates",

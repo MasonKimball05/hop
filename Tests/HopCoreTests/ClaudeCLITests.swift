@@ -19,9 +19,13 @@ import Testing
         #expect(first.firstIndex(of: "--tools").map { first[$0 + 1] } == "")
         // Auto-memory off, or "remember this" makes it stop to save a memory first.
         #expect(first.firstIndex(of: "--settings").map { first[$0 + 1].contains(#""autoMemoryEnabled":false"#) } == true)
+        // The user's coding setup stays out of it, but not their sign-in or default model.
+        let settings = first.firstIndex(of: "--settings").flatMap { try? JSONSerialization.jsonObject(with: Data(first[$0 + 1].utf8)) as? [String: Any] }
+        #expect(settings?["disableAllHooks"] as? Bool == true && settings?["advisorModel"] as? String == "")
+        #expect(!first.contains("--setting-sources"))
         let next = ClaudeCLI.arguments(resuming: "abc", model: "sonnet")
         #expect(next.suffix(4) == ["--model", "sonnet", "--resume", "abc"])
-        let prompt = { (args: [String]) in args.firstIndex(of: "--append-system-prompt").map { args[$0 + 1] } ?? "" }
+        let prompt = { (args: [String]) in args.firstIndex(of: "--system-prompt").map { args[$0 + 1] } ?? "" }
         #expect(!prompt(first).contains(ClaudeCLI.tutorPrompt))
         #expect(prompt(ClaudeCLI.arguments(resuming: nil, model: nil, tutor: true)).contains(ClaudeCLI.tutorPrompt))
     }
@@ -343,6 +347,27 @@ import Testing
 }
 
 @Suite struct PlainTextTests {
+    @Test func tablesAreReadAndPasteAsColumns() {
+        let table = "| | TCP | UDP |\n|:--|:-:|--:|\n| **Order** | yes | a\\|b |\n| Speed |\nAfter"
+        let expected = Markdown.Block.table(header: ["", "TCP", "UDP"], alignments: [.leading, .center, .trailing],
+                                            rows: [["**Order**", "yes", "a|b"], ["Speed", "", ""]])
+        #expect(Markdown.blocks("Compare:\n" + table) == [.paragraph("Compare:"), expected, .paragraph("After")])
+        #expect(Markdown.plainText(table).hasPrefix("\tTCP\tUDP\nOrder\tyes\ta|b\nSpeed\t\t"))
+        // Without outer pipes, and half-streamed.
+        #expect(Markdown.blocks("A | B\n--- | ---\n1 | 2") == [.table(header: ["A", "B"], alignments: [.leading, .leading], rows: [["1", "2"]])])
+        #expect(Markdown.blocks("| A | B |\n|---|---|") == [.table(header: ["A", "B"], alignments: [.leading, .leading], rows: [])])
+        // Not tables.
+        #expect(Markdown.blocks("|x| + |y|\n---") == [.paragraph("|x| + |y|"), .rule])
+        #expect(Markdown.blocks("a | b") == [.paragraph("a | b")])
+    }
+
+    @Test func tableColumnsFitTheWindow() {
+        #expect(Markdown.columnWidths([50, 60], available: 300, least: [80, 80]) == [50, 60])
+        let squeezed = Markdown.columnWidths([50, 200, 400], available: 300, least: [80, 80, 80])
+        #expect(squeezed[0] == 50 && squeezed[1] < squeezed[2] && abs(squeezed.reduce(0, +) - 300) < 0.01)
+        #expect(Markdown.columnWidths([200, 200, 200], available: 150, least: [80, 90, 80]) == [80, 90, 80])
+    }
+
     @Test func dropsMarkdownButKeepsStructure() {
         let answer = "## Steps\n\n1. Use the **product rule**\n2. Simplify `f'(x)`\n   - check $x^2$\n\n$$\\frac{1}{2}$$"
         #expect(Markdown.plainText(answer) == "Steps\n\n1. Use the product rule\n2. Simplify f'(x)\n  \u{2022} check x²\n\n1⁄2")
