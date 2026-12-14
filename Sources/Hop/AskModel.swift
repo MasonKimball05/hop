@@ -26,10 +26,23 @@ final class AskModel {
         var added: Int?
         /// The SF Symbol on a `note` divider.
         var symbol: String?
+        /// What was typed, for ↑ and study notes, when `text` shows more or less than that.
+        var question: String?
     }
 
     private(set) var messages: [Message] = []
-    var draft = ""
+    var draft = "" {
+        didSet {
+            guard draft != oldValue else { return }
+            commandSelection = 0
+            if !draft.hasPrefix("/") { commandsClosed = false }
+        }
+    }
+    /// The "/" list: which is selected, and whether Escape closed it for this draft.
+    var commandSelection = 0
+    var commandsClosed = false
+    /// The earlier question ↑ last put in the field, and how far back it is.
+    @ObservationIgnored var recalled: (index: Int, text: String)?
     /// Send a screenshot with each question. Off for follow-ups that don't need one.
     var includeScreen = true
     private(set) var isRunning = false
@@ -110,6 +123,12 @@ final class AskModel {
     /// Finds that out each time the window opens; set by the app delegate.
     var findNeed: (() async -> SetupState.AskNeed?)?
     var openSetup: () -> Void = {}
+    var openSettings: () -> Void = {}
+    /// Puts text on the clipboard (a stand-in in tests, so they leave yours alone).
+    @ObservationIgnored var writeClipboard: (String) -> Void = { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
     /// Called when watching starts or stops, or an unseen reply arrives or is seen.
     var statusChanged: () -> Void = {}
     /// Called for each reply (or error, `true`) that arrives with the window hidden.
@@ -122,12 +141,14 @@ final class AskModel {
         var folder = ConfigFile.folder.appending(path: "Ask")
         /// nil: found the usual way (Settings, then the usual install places).
         var claude: URL?
+        /// Where the model and effort are kept.
+        var defaults = UserDefaults.standard
         var capture: @MainActor (ScreenCapture.Scope) async throws -> ScreenCapture.Shot = { try await ScreenCapture.capture($0) }
         /// Reads the text in a screenshot (`true`: the fast pass).
         var readText: @Sendable (CGImage, Bool) async -> [String] = { await TextRecognition.lines(in: $0, fast: $1) }
     }
 
-    @ObservationIgnored private let setup: Setup
+    @ObservationIgnored let setup: Setup
 
     init(setup: Setup = Setup()) {
         self.setup = setup
@@ -145,6 +166,12 @@ final class AskModel {
 
     func send(_ text: String? = nil) {
         var question = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        switch SlashCommand.parse(question) {
+        case .command(let command, let argument): return run(command, argument)
+        // Left in the field to fix.
+        case .unknown(let name): return fail("Hop doesn\u{2019}t have a /\(name) command. Type / to see them all.")
+        case nil: break
+        }
         // With something attached, Return on its own asks about it.
         if question.isEmpty && area != nil { question = "What's this? Help me with it." }
         if question.isEmpty && attachedText != nil { question = "Summarize this and help me with it." }
@@ -154,9 +181,9 @@ final class AskModel {
             // The file is the context, so no screenshot with it.
             attachedText = nil
             return ask(ClaudeCLI.attachmentPrompt(name: file.name, text: file.text, question: question),
-                       showing: question + "\n\u{1F4CE} " + file.name, withScreen: false)
+                       showing: question + "\n\u{1F4CE} " + file.name, question: question, withScreen: false)
         }
-        ask(question, showing: question, withScreen: includeScreen || isWatching)
+        ask(question, showing: question, question: question, withScreen: includeScreen || isWatching)
     }
 
     /// Attaches an image (an area of the screen, or a dropped picture) to the next question.
@@ -245,17 +272,20 @@ final class AskModel {
     }
 
     /// Sends `prompt`, shown in the conversation as `shown`. `onAnswer` gets the reply
-    /// in place of the usual notes entry.
-    private func ask(_ prompt: String, showing shown: String, withScreen: Bool, shot given: ScreenCapture.Shot? = nil,
-                     onAnswer: ((String) -> Void)? = nil) {
+    /// in place of the usual notes entry. `question` is what the user typed, if they did;
+    /// `model` answers just this one, in place of the one in use. Without
+    /// `usingArea`, an attached area waits for the next question.
+    func ask(_ prompt: String, showing shown: String, question: String? = nil, withScreen: Bool,
+             usingArea: Bool = true, shot given: ScreenCapture.Shot? = nil, model: String? = nil,
+             onAnswer: ((String) -> Void)? = nil) {
         isRunning = true
         stopped = false
         // The turn belongs to this conversation even if New Chat comes during the capture.
         let chat = self.chat
-        let message = Message(role: .user, text: shown)
+        let message = Message(role: .user, text: shown, question: question)
         messages.append(message)
-        let attached = given ?? area
-        if given == nil { area = nil }
+        let attached = given ?? (usingArea ? area : nil)
+        if given == nil, usingArea { area = nil }
         Task {
             var shot = attached
             if shot == nil && withScreen {
@@ -267,8 +297,28 @@ final class AskModel {
                     return fail(error.localizedDescription)
                 }
             }
-            await run(prompt, shot: shot, after: message.id, onAnswer: onAnswer, chat: chat)
+            await run(prompt, shot: shot, after: message.id, onAnswer: onAnswer, chat: chat, model: model)
         }
+    }
+
+    /// A command Claude Code answers itself. Only /compact uses Claude.
+    func askClaudeCode(_ command: SlashCommand, _ argument: String?) {
+        let text = "/" + command.rawValue + (argument.map { " " + $0 } ?? "")
+        guard !isRunning else {
+            draft = text
+            return fail("Still answering; try again when it\u{2019}s done.")
+        }
+        ask(text, showing: text, withScreen: false, usingArea: false) { [weak self] answer in
+            guard let self else { return }
+            if answer.isEmpty {
+                note(command == .compact ? "Conversation compacted" : "Done", symbol: "checkmark.circle")
+            }
+        }
+    }
+
+    func note(_ text: String, symbol: String) {
+        messages.append(Message(role: .note, text: text, symbol: symbol))
+        save()
     }
 
     func stop() {
@@ -310,8 +360,7 @@ final class AskModel {
 
     /// Copies an answer as plain text; `markdown` keeps its formatting, for notes apps.
     func copy(_ message: Message, markdown: Bool = false) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(markdown ? message.text : Markdown.plainText(message.text), forType: .string)
+        writeClipboard(markdown ? message.text : Markdown.plainText(message.text))
     }
 
     /// Set by the app delegate: pastes into the app you're using.
@@ -670,7 +719,7 @@ final class AskModel {
     /// Saves this conversation to the history (replacing its earlier copy, if it was
     /// reopened). Conversations with nothing asked aren't kept.
     private func archiveConversation() {
-        guard let first = messages.first(where: { $0.role == .user || $0.role == .watch }) else { return }
+        guard let first = messages.first(where: { ($0.role == .user && SlashCommand.parse($0.text) == nil) || $0.role == .watch }) else { return }
         let conversation = ConversationArchive<Message>.Conversation(
             id: conversationID, title: ConversationArchive<Message>.title(from: first.text), started: started,
             updated: lastActivity, sessionID: sessionID, messages: messages)
@@ -768,15 +817,18 @@ final class AskModel {
 
     // MARK: Running the CLI
 
-    private var model: String? { UserDefaults.standard.string(forKey: "claudeModel") }
+    private var model: String? { setup.defaults.string(forKey: Self.modelKey) }
+    private var effort: String? { setup.defaults.string(forKey: Self.effortKey) }
 
     /// The conversation's CLI: the running one, or a new one that resumes the
-    /// conversation when there's none yet or tutor mode or the model changed.
-    private func conversationProcess() throws(ClaudeProcess.Failure) -> ClaudeProcess {
-        if let session, session.isAlive, session.model == model, session.tutor == isTutoring { return session }
+    /// conversation when there's none yet or tutor mode, the model or the effort changed.
+    /// `once` is a model for just this turn.
+    private func conversationProcess(model once: String? = nil) throws(ClaudeProcess.Failure) -> ClaudeProcess {
+        let model = once ?? self.model
+        if let session, session.isAlive, session.model == model, session.effort == effort, session.tutor == isTutoring { return session }
         session?.terminate()
-        let started = try ClaudeProcess(arguments: ClaudeCLI.arguments(resuming: sessionID, model: model, tutor: isTutoring),
-                                        model: model, tutor: isTutoring, errorLogName: "last-error.log",
+        let started = try ClaudeProcess(arguments: ClaudeCLI.arguments(resuming: sessionID, model: model, effort: effort, tutor: isTutoring),
+                                        model: model, effort: effort, tutor: isTutoring, errorLogName: "last-error.log",
                                         executable: setup.claude, folder: setup.folder)
         session = started
         return started
@@ -784,7 +836,7 @@ final class AskModel {
 
     /// Starts the CLI before the question comes, so it's ready when it does. Starting
     /// it doesn't use any Claude usage; only messages do.
-    private func warmUp() {
+    func warmUp() {
         guard !isRunning else { return }
         _ = try? conversationProcess()
         resetIdleTimer()
@@ -808,13 +860,19 @@ final class AskModel {
     /// `chat` is the conversation the turn was queued in (nil: the current one); if
     /// that's no longer the one open, the turn doesn't start.
     private func run(_ prompt: String, shot: ScreenCapture.Shot?, after: UUID, quietIfNothingNew: Bool = false,
-                     onAnswer: ((String) -> Void)? = nil, retried: Bool = false, chat queued: Int? = nil) async {
+                     onAnswer: ((String) -> Void)? = nil, retried: Bool = false, chat queued: Int? = nil, model: String? = nil) async {
         let chat = queued ?? self.chat
         // Queued in a conversation that's since been left (New Chat while the screenshot
         // was being taken): leaving it already ended this turn.
         guard self.chat == chat else { return }
         defer {
-            if self.chat == chat { isRunning = false; save(); resetIdleTimer() }
+            if self.chat == chat {
+                isRunning = false
+                save()
+                resetIdleTimer()
+                // Back to the usual model, ready for the next question.
+                if model != nil, !stopped { warmUp() }
+            }
         }
         if shot != nil { update(after) { $0.withScreen = true } }
         // Stopped while the turn was getting ready (taking the screenshot, or a watch
@@ -824,7 +882,7 @@ final class AskModel {
 
         let claude: ClaudeProcess
         do {
-            claude = try conversationProcess()
+            claude = try conversationProcess(model: model)
         } catch {
             return fail(error.message)
         }
@@ -874,7 +932,10 @@ final class AskModel {
                 if let onAnswer {
                     onAnswer(answer)
                 } else if isTakingNotes, !answer.isEmpty {
-                    let question = messages.first { $0.id == after }?.text ?? "Question"
+                    let asked = messages.first { $0.id == after }
+                    // "Try again" goes under the question it retried.
+                    let isRetry = asked.map { !$0.text.contains($0.question ?? "") } ?? false
+                    let question = (isRetry ? asked?.question : asked?.text) ?? "Question"
                     writeNote(StudyNotes.entry(question: question, answer: answer, at: .now))
                 }
             }
@@ -890,12 +951,17 @@ final class AskModel {
         // Reopened from the history, but Claude Code has since cleaned up its session:
         // carry on in a new one, with the conversation so far given as text.
         if ClaudeCLI.isMissingSession(error), !retried, self.chat == chat {
+            // A command is about the session itself, so there's nothing to hand over yet;
+            // the next question does that.
+            if case .command(let command, _)? = SlashCommand.parse(prompt), command.isClaudeCodes {
+                return fail("Claude Code no longer has this conversation\u{2019}s session. Ask something to carry on in a new one, then try /\(command.rawValue) again.")
+            }
             sessionID = nil
             let before = messages.prefix { $0.id != after }
                 .filter { $0.role == .user || $0.role == .claude }
                 .map { (isUser: $0.role == .user, text: $0.text) }
             return await run(ClaudeCLI.continuePrompt(transcript: Array(before), question: prompt), shot: shot, after: after,
-                             quietIfNothingNew: quietIfNothingNew, onAnswer: onAnswer, retried: true, chat: chat)
+                             quietIfNothingNew: quietIfNothingNew, onAnswer: onAnswer, retried: true, chat: chat, model: model)
         }
         fail(error)
     }
@@ -904,8 +970,8 @@ final class AskModel {
     private func complete(_ prompt: String, shot: ScreenCapture.Shot?) async -> Result<String, ClaudeProcess.Failure> {
         let claude: ClaudeProcess
         do {
-            claude = try ClaudeProcess(arguments: ClaudeCLI.arguments(resuming: nil, model: model, persist: false),
-                                       model: model, tutor: false, errorLogName: "one-off-error.log",
+            claude = try ClaudeProcess(arguments: ClaudeCLI.arguments(resuming: nil, model: model, effort: effort, persist: false),
+                                       model: model, effort: effort, tutor: false, errorLogName: "one-off-error.log",
                                        executable: setup.claude, folder: setup.folder)
         } catch {
             return .failure(error)
@@ -953,7 +1019,7 @@ final class AskModel {
         return kinds.first { _, words in words.contains { lower.contains($0) } }?.0 ?? "other error"
     }
 
-    private func fail(_ text: String) {
+    func fail(_ text: String) {
         messages.append(Message(role: .error, text: text))
         noteIfHidden(isError: true)
     }

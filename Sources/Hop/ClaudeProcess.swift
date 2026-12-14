@@ -14,6 +14,7 @@ final class ClaudeProcess {
 
     /// What it was started with, to tell when a setting change needs a new one.
     let model: String?
+    let effort: String?
     let tutor: Bool
 
     private let process = Process()
@@ -30,9 +31,10 @@ final class ClaudeProcess {
 
     /// `executable` is the CLI to run (nil: found the usual way); `folder` is where it
     /// runs and writes its error log.
-    init(arguments: [String], model: String?, tutor: Bool, errorLogName: String,
+    init(arguments: [String], model: String?, effort: String?, tutor: Bool, errorLogName: String,
          executable: URL? = nil, folder: URL = ConfigFile.folder.appending(path: "Ask")) throws(Failure) {
         self.model = model
+        self.effort = effort
         self.tutor = tutor
         guard let claude = executable ?? ClaudeCLI.locate(override: UserDefaults.standard.string(forKey: "claudePath")) else {
             throw Failure(message: "Couldn\u{2019}t find Claude Code, which Ask Claude runs through. Install it (claude.com/claude-code, or `brew install --cask claude-code` with Homebrew) and run `claude` once to sign in, or point Hop at it in Settings \u{25B8} Ask Claude \u{25B8} Claude Code. Welcome to Hop (in the menu bar) walks through it.")

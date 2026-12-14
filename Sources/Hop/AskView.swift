@@ -190,6 +190,7 @@ struct AskView: View {
                                     isStreaming: model.isRunning && message.id == model.messages.last?.id,
                                     copy: { model.copy(message, markdown: $0) },
                                     paste: { model.paste(message) },
+                                    retry: !model.isRunning && message.id == model.retryable?.id ? { model.retry(with: $0) } : nil,
                                     addToDaybook: { model.addToDaybook(message.id, keeping: $0) },
                                     wasAdded: model.wasAdded)
                             .id(message.id)
@@ -247,7 +248,7 @@ struct AskView: View {
             }
             Text("Working through several questions? Turn on watching (the eye) and Claude follows along as your screen changes.")
                 .foregroundStyle(.secondary)
-            Text("\(Shortcuts.display(.ask)) shows and hides this window from anywhere.")
+            Text("Type / for commands, like /model and /usage. \(Shortcuts.display(.ask)) shows and hides this window from anywhere.")
                 .foregroundStyle(.tertiary)
         }
         .font(.system(size: 13))
@@ -258,6 +259,7 @@ struct AskView: View {
 
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !model.commandMatches.isEmpty { commandList }
             if let area = model.area { areaChip(area) }
             if let file = model.attachedText { fileChip(file) }
             inputRow
@@ -269,6 +271,63 @@ struct AskView: View {
         .padding(.top, 4)
         .padding(.bottom, 10)
     }
+
+    private func whileChoosing(_ action: () -> Void) -> KeyPress.Result {
+        guard !model.commandMatches.isEmpty else { return .ignored }
+        action()
+        return .handled
+    }
+
+    /// Commands matching what's typed after "/", or the typed command's options.
+    private var commandList: some View {
+        let matches = model.commandMatches
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 1) {
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { index, match in
+                        HoverRow(selected: index == model.commandSelection, cornerRadius: 7) {
+                            HStack(spacing: 10) {
+                                Text(match.title)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .frame(width: 78, alignment: .leading)
+                                Text(match.summary)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if model.isCurrent(match) {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .frame(height: Self.commandHeight)
+                        }
+                        .onTapGesture {
+                            model.choose(match)
+                            fieldFocused = true
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(match.title), \(match.summary)")
+                        .accessibilityAddTraits(index == model.commandSelection ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction { model.choose(match) }
+                    }
+                }
+                .padding(5)
+            }
+            .scrollIndicators(.never)
+            .onChange(of: model.commandSelection) {
+                guard matches.indices.contains(model.commandSelection) else { return }
+                proxy.scrollTo(matches[model.commandSelection].id)
+                VoiceOver.announce(matches[model.commandSelection].title)
+            }
+        }
+        // As tall as its rows, up to seven and a bit, so it's clear there are more.
+        .frame(height: min(CGFloat(matches.count), 7.5) * (Self.commandHeight + 1) + 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
+    }
+
+    private static let commandHeight: CGFloat = 26
 
     /// The area attached with Ask About Area, going with the next question.
     private func areaChip(_ area: ScreenCapture.Shot) -> some View {
@@ -371,8 +430,16 @@ struct AskView: View {
                 .font(.system(size: 14))
                 .lineLimit(1...6)
                 .focused($fieldFocused)
-                .onSubmit { model.send() }
-                .onKeyPress(.escape) { model.close(); return .handled }
+                .onSubmit { model.submit() }
+                // While the "/" list is open, the arrows, Tab and Escape work it; otherwise
+                // the arrows bring back earlier questions.
+                .onKeyPress(.upArrow) { model.commandMatches.isEmpty ? (model.recall(1) ? .handled : .ignored) : whileChoosing { model.moveCommandSelection(-1) } }
+                .onKeyPress(.downArrow) { model.commandMatches.isEmpty ? (model.recall(-1) ? .handled : .ignored) : whileChoosing { model.moveCommandSelection(1) } }
+                .onKeyPress(.tab) { whileChoosing { model.completeCommand() } }
+                .onKeyPress(.escape) {
+                    if model.commandMatches.isEmpty { model.close() } else { model.commandsClosed = true }
+                    return .handled
+                }
 
             if model.isRunning {
                 Button("Stop", systemImage: "stop.circle.fill", action: model.stop)
@@ -380,7 +447,7 @@ struct AskView: View {
                     .buttonStyle(.hoverGlass)
                     .font(.system(size: 18))
             } else {
-                Button("Send", systemImage: "arrow.up.circle.fill") { model.send() }
+                Button("Send", systemImage: "arrow.up.circle.fill") { model.submit() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.hoverGlass)
                     .font(.system(size: 18))
@@ -397,6 +464,8 @@ private struct MessageView: View {
     /// true: copy as Markdown.
     let copy: (Bool) -> Void
     let paste: () -> Void
+    /// Answers the question again, with a model or (nil) the one in use. Only on the last answer.
+    let retry: ((String?) -> Void)?
     let addToDaybook: ([Deadlines.Item]) -> Void
     let wasAdded: (Deadlines.Item) -> Bool
     @Environment(\.theme) private var theme
@@ -431,6 +500,20 @@ private struct MessageView: View {
                         Button("Copy", systemImage: "doc.on.doc") { copy(false) }
                         Button("Paste into App", systemImage: "arrow.down.doc") { paste() }
                             .help("Paste this answer as plain text where you were typing (\(Shortcuts.display(.pasteAnswer)) pastes the latest answer from anywhere)")
+                        if let retry {
+                            Menu {
+                                ForEach(SlashCommand.retry.options.dropFirst(), id: \.value) { option in
+                                    Button("With \(option.value.capitalized)") { retry(option.value) }
+                                }
+                            } label: {
+                                Label("Retry", systemImage: "arrow.clockwise")
+                            } primaryAction: {
+                                retry(nil)
+                            }
+                            .menuStyle(.button)
+                            .fixedSize()
+                            .help("Answer again; hold or click the arrow to pick another Claude for it")
+                        }
                     }
                     .buttonStyle(.hoverGlass)
                     .labelStyle(.titleAndIcon)
@@ -569,7 +652,7 @@ private struct DeadlinesCard: View {
 
 /// Lays its children out in rows, wrapping to the next row when one is full, for the
 /// suggestion chips.
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

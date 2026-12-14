@@ -1,6 +1,6 @@
 import Foundation
 
-/// Launcher results pinned to the top of Hop's menu bar menu (⌘K ▸ Pin to Menu Bar),
+/// Launcher results pinned to the top of the launcher and Hop's menu (⌘K ▸ Pin),
 /// by the same key the launcher ranks them by ("app:/Applications/Safari.app",
 /// "cmd:Focus Timer", "sys:Left Half", "link:GitHub", "snip:<id>", "ext:Weather/Weather").
 public struct Pins: Equatable, Sendable {

@@ -20,25 +20,43 @@ extension LauncherModel {
         return out
     }
 
-    /// ⌘K ▸ Pin to Menu Bar (or Unpin): puts the result at the top of Hop's menu.
+    /// ⌘K ▸ Pin (or Unpin): puts the result at the top of the launcher and Hop's menu.
     private func pinAction(_ row: Row) -> RowAction {
         var pins = Pins.load()
         if pins.contains(row.id) {
-            return RowAction(title: "Unpin from Menu Bar", symbol: "pin.slash") { [unowned self] in
+            return RowAction(title: "Unpin", symbol: "pin.slash") { [unowned self] in
                 pins.unpin(row.id)
                 pins.save()
-                closeActions()
-                Toast.show("Unpinned \u{201C}\(row.title)\u{201D}", symbol: "pin.slash")
+                refreshKeepingSelection()
+                message = "Unpinned \u{201C}\(row.title)\u{201D}"
             }
         }
-        return RowAction(title: "Pin to Menu Bar", symbol: "pin") { [unowned self] in
-            closeActions()
+        return RowAction(title: "Pin", symbol: "pin") { [unowned self] in
             guard pins.pin(row.id) else {
-                return Toast.show("The menu holds \(Pins.limit) pins; unpin one first", symbol: "pin")
+                message = "Hop holds \(Pins.limit) pins; unpin one first"
+                return
             }
             pins.save()
-            Toast.show("Pinned \u{201C}\(row.title)\u{201D} to the menu bar", symbol: "pin.fill")
+            refreshKeepingSelection()
+            message = "Pinned \u{201C}\(row.title)\u{201D} to the top of Hop and of its menu bar menu"
         }
+    }
+
+    /// Right-click: selects that row and lists what it can do, as ⌘K does.
+    func showActions(at index: Int) {
+        guard rows.indices.contains(index) else { return }
+        closeActions()
+        selection = index
+        toggleActions()
+    }
+
+    /// A click anywhere in the launcher, before whatever is under it. Outside an open
+    /// ⌘K list it closes the list, and that's all it does (true), unless it's a
+    /// right-click, which goes on to open the list for the row it's on.
+    func clicked(at point: CGPoint, isRightClick: Bool) -> Bool {
+        guard actionsShown, !actionsFrame.contains(point) else { return false }
+        closeActions()
+        return !isRightClick
     }
 
     func toggleActions() {

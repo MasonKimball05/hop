@@ -22,6 +22,11 @@ final class SettingsModel {
     /// result's shortcut is removed.
     var titles: ([String]) -> [String: String] = { _ in [:] }
     var bindingsChanged: () -> Void = {}
+    var forgetHabits: () -> Void = {}
+    /// What can go in a related group, and how far each clue is trusted (nil until
+    /// there's something learned).
+    var relatable: () -> (apps: [Relatable], commands: [Relatable]) = { ([], []) }
+    var trust: () -> [Clue: Double]? = { nil }
 
     func startRecording(_ action: ShortcutAction) {
         stopRecording()
@@ -169,7 +174,8 @@ struct SettingsView: View {
 
     @AppStorage("focusSpace") private var focusSpace = Eclipse.focusSpaceFromLabel
     @State private var eclipseSpaces: [String] = []
-    @AppStorage("claudeModel") private var model = ""
+    @AppStorage(AskModel.modelKey) private var model = ""
+    @AppStorage(AskModel.effortKey) private var effort = ""
     @AppStorage("askMemoryHours") private var memoryHours = 3.0
     @AppStorage("watchIdleMinutes") private var watchMinutes = 20
     @AppStorage("claudePath") private var claudePath = ""
@@ -321,6 +327,8 @@ struct SettingsView: View {
             case .launcher:
             Form {
                 LauncherSettings(settings: settings)
+                SuggestionSettings(settings: settings)
+                RelatedSettings(settings: settings)
                 Section("Projects") {
                     LabeledContent("Folder") {
                         HStack {
@@ -378,6 +386,13 @@ struct SettingsView: View {
                         Text("Sonnet (fast, good for most)").tag("sonnet")
                         Text("Haiku (fastest)").tag("haiku")
                         Text("Opus (hardest problems)").tag("opus")
+                        Text("Fable (most capable, uses the most)").tag("fable")
+                        // One set by its full name, with /model in Ask Claude.
+                        if !model.isEmpty, !SlashCommand.model.options.contains(where: { $0.value == model }) { Text(model).tag(model) }
+                    }
+                    Picker("Effort", selection: $effort) {
+                        Text("Claude Code\u{2019}s default").tag("")
+                        ForEach(SlashCommand.effort.options.dropFirst(), id: \.value) { Text("\($0.value) (\($0.summary.lowercased()))").tag($0.value) }
                     }
                     Stepper(value: $memoryHours, in: 1...24, step: 1) {
                         Text("Remember a conversation for \(Int(memoryHours)) hour\(memoryHours == 1 ? "" : "s") with nothing asked")

@@ -37,9 +37,17 @@ unexpectedly, it offers to report that the next time it opens.
 
 - **Find files** (`f syllabus`): by name, anywhere in your home folder, from Spotlight's
   index. Recently used files first; dependency folders (node_modules, vendor, .git…) left out.
-- **Pin to the menu bar**: ⌘K ▸ Pin to Menu Bar on an app, command, window layout,
-  quicklink, snippet or extension command puts it at the top of Hop's menu bar menu, one
-  click away. Hold ⌥ in the menu to unpin.
+- **Pin**: right-click (or ⌘K) ▸ Pin on an app, command, window layout, quicklink, snippet
+  or extension command puts it at the top of the launcher and of Hop's menu bar menu. Hold
+  ⌥ in the menu to unpin.
+- **Suggestions**: an empty launcher starts with what you're likely to want, learned from
+  which apps you use at what time of day and together. With VS Code in front, that's GitHub
+  Desktop, your other editors, Ask Claude and Watch for Coding Errors at first; those guesses
+  give way to what you really use. **Related apps** (Settings ▸ Launcher) are groups you set
+  yourself: while one is open, the others come first. It's all worked out on this Mac from
+  counts (`habits.json` in `~/Library/Application Support/Hop`) that fade over a month or so
+  and are never sent to Claude or put in a backup; Settings turns it off or forgets it all.
+  [How it works](docs/suggestions.md).
 - **Your own ways in**: ⌘K on one of those also gives it an **alias** to type ("ff" for
   Firefox), a **quick key** (⌥ and a letter while the launcher is open, so ⌥Space then C
   without letting go of ⌥) or a **shortcut** that works from any app. Settings ▸ Launcher
@@ -53,7 +61,7 @@ unexpectedly, it offers to report that the next time it opens.
   or app out of the list into Finder, Mail or a chat. Typos are forgiven ("sfaari").
 - **Open on** (Settings ▸ Launcher): the display you're working on, or the one with the
   pointer.
-- **⌘K on any result** for everything else it can do: Show in Finder, Copy Path, Copy
+- **Right-click any result, or ⌘K,** for everything else it can do: Show in Finder, Copy Path, Copy
   File, Quit or Force Quit an app, open a repo in its IDE, terminal or GitHub, and **ask
   Claude about a file**. On clipboard entries and snippets, ⌘K has Claude **fix the
   grammar, shorten, summarize, translate or explain** the text; the result opens in Ask
@@ -276,8 +284,33 @@ permission (System Settings ▸ Privacy & Security ▸ Screen & System Audio Rec
 Answers come back quickly because Hop starts Claude Code when the Ask window opens
 and keeps it running for the conversation, so a question goes to a process that's
 already up (first words in about a second). It's left running for 15 minutes after the
-last question. Answers are laid out with headings, lists, code blocks (with a Copy
+last question. Answers are laid out with headings, lists, tables, code blocks (with a Copy
 button) and math written in Unicode (x², √x, ∫), since the window can't typeset LaTeX.
+
+**Asking again**: **Retry** under the latest answer asks for another, shown below the
+first to compare; its menu picks a different Claude for just that answer. ↑ in an empty
+field brings back your earlier questions to change and send again.
+
+Ask Claude uses your Claude Code sign-in and default model, but not its coding
+instructions, your hooks or your advisor model, which would add waiting and usage.
+
+**Commands**: type `/` at the start of the field for a list that narrows as you type
+(`/mod` leaves `/model`). ↑ and ↓ choose, Return runs it, Tab fills it in, Escape
+closes the list.
+
+| Command | What it does |
+| --- | --- |
+| `/model`, `/effort` | Change which Claude answers, or how hard it thinks, from the next question on (kept, as in Settings). `/model` also takes a full model name |
+| `/retry` | Answer the last question again, with any model |
+| `/usage` (or `/cost`), `/context` | How much of your plan you've used; how full this chat's memory is. Free: Claude Code answers these itself |
+| `/compact` | Summarize the chat so far to free up room. Uses Claude; add what to keep, like `/compact keep the formulas`. Not on Haiku, which tends to lose the conversation doing it |
+| `/clear` (or `/new`), `/resume` | Start a new chat; reopen a past one |
+| `/copy`, `/export` | Copy the last answer, or the whole conversation as Markdown |
+| `/tutor`, `/watch`, `/screen`, `/notes`, `/guide`, `/quiz` | The same as the buttons and the note menu |
+| `/config`, `/help` | Hop's settings; every command |
+
+Claude Code's other commands are for working on code with tools, which Ask Claude
+doesn't have, so they aren't offered.
 
 The camera button next to the field turns screenshots off for follow-ups that don't
 need one. The microphone asks out loud (or hold ⌃⌥Space from anywhere). **Drop a file**

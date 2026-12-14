@@ -20,6 +20,8 @@ struct LauncherView: View {
     /// row lit up then would look picked when it isn't.
     @State private var pointerMoved = false
     @State private var pointerStart: CGPoint?
+    /// Where a right-click opened the ⌘K list; nil when the keyboard did.
+    @State private var clickedAt: CGPoint?
 
     private func resetPointer() {
         pointerMoved = false
@@ -31,8 +33,15 @@ struct LauncherView: View {
             searchBar
             separator
             results
-                .overlay(alignment: .bottomTrailing) {
-                    if model.actionsShown { actionList.padding(10) }
+                .overlay {
+                    if model.actionsShown {
+                        GeometryReader { space in
+                            let corner = space.frame(in: .global).origin
+                            ActionPlacement(point: clickedAt.map { CGPoint(x: $0.x - corner.x, y: $0.y - corner.y) }) {
+                                actionList.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.actionsFrame = $0 }
+                            }
+                        }
+                    }
                 }
             separator
             footer
@@ -62,7 +71,10 @@ struct LauncherView: View {
         .onChange(of: model.query) { resetPointer() }
         .onChange(of: model.selection) { resetPointer() }
         .onChange(of: model.actionSelection) { resetPointer() }
-        .onChange(of: model.actionsShown) { hoveredAction = nil }
+        .onChange(of: model.actionsShown) {
+            hoveredAction = nil
+            if !model.actionsShown { clickedAt = nil }
+        }
     }
 
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -135,18 +147,27 @@ struct LauncherView: View {
                 // jump at the ends. The lists are short enough to lay out in full.
                 VStack(spacing: 2) {
                     ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                        RowView(row: row, selected: index == model.selection, hoverShown: pointerMoved, icon: icon(for: row),
-                                number: model.commandHeld && index < 9 && row.action != nil ? index + 1 : nil)
-                            .id(row.id)
-                            .fileDrag(row.fileURL)
-                            .rowClicks(double: clickToOpen == "double") { opens in
-                                model.selection = index
-                                if opens { model.performSelected() }
-                            }
-                            .accessibilityAction {
-                                model.selection = index
-                                model.performSelected()
-                            }
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let section = row.section { heading(section, first: index == 0) }
+                            RowView(row: row, selected: index == model.selection, hoverShown: pointerMoved, icon: icon(for: row),
+                                    number: model.commandHeld && index < 9 && row.action != nil ? index + 1 : nil)
+                                .fileDrag(row.fileURL)
+                                .rowClicks(double: clickToOpen == "double") { opens in
+                                    model.selection = index
+                                    if opens { model.performSelected() }
+                                }
+                                .onRightClick { point in
+                                    model.showActions(at: index)
+                                    clickedAt = model.actionsShown ? point : nil
+                                }
+                                .accessibilityAction {
+                                    model.selection = index
+                                    model.performSelected()
+                                }
+                                .accessibilityAction(named: "Actions") { model.showActions(at: index) }
+                        }
+                        // With its heading, so scrolling back to the first shows that too.
+                        .id(row.id)
                     }
                 }
                 .padding(6)
@@ -163,6 +184,17 @@ struct LauncherView: View {
                 VoiceOver.announce(RowView.spoken(row) + position)
             }
         }
+    }
+
+    private func heading(_ title: String, first: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.top, first ? 4 : 10)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func icon(for row: LauncherModel.Row) -> NSImage? {

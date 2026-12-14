@@ -236,7 +236,7 @@ extension LauncherModel {
         var out = [
             row("\u{21A9}", "Open or run the selected result"),
             row("\u{2318}\u{21A9}", "Its second action", "Show in Finder for files and apps, Copy for text"),
-            row("\u{2318}K", "Everything it can do", "Pin, alias, quick key, shortcut and more"),
+            row("\u{2318}K", "Everything it can do", "Pin, alias, quick key, shortcut and more; right-clicking a result does the same"),
             row("\u{2318}C", "Copy it", "An answer, a file\u{2019}s path, a link, a clip"),
             row("\u{2318}1\u{2013}9", "Run one of the first nine results", "Hold \u{2318} to see the numbers"),
             row("\u{21E5}", "Fill in the selected result", "\u{201C}Search Files\u{201D} becomes \u{201C}f \u{201D}"),

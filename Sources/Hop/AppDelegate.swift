@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Shortcuts given to results (⌘K ▸ Set Shortcut…), by result key.
     private var resultHotKeys: [String: HotKey] = [:]
     private var keyMonitor: Any?
+    private var clickMonitor: Any?
     /// Menu items that show a shortcut, kept in step with Settings.
     private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
     private let settings = SettingsModel()
@@ -52,6 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let used = MainActor.assumeIsolated { self?.launcherKey(event) == true }
             return used ? nil : event
         }
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            let used = MainActor.assumeIsolated {
+                guard let self, event.window === self.panel, let content = self.panel.contentView else { return false }
+                return self.model.clicked(at: event.point(in: content), isRightClick: event.isRightClick)
+            }
+            return used ? nil : event
+        }
 
         clipboard = ClipboardMonitor { [weak self] text in self?.model.addClip(text) }
         model.hide = { [weak self] in self?.hidePanel() }
@@ -72,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ask.close = { [weak self] in self?.askPanel.orderOut(nil) }
         ask.isPanelVisible = { [weak self] in self?.askPanel.isVisible ?? false }
         ask.findNeed = { await SetupCheck.askNeed() }
+        ask.openSettings = { [weak self] in self?.openSettings() }
         ask.openSetup = { [weak self] in
             // The Ask window floats, so it would cover the setup window.
             self?.askPanel.orderOut(nil)
@@ -88,6 +97,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.askAboutArea = { [weak self] in self?.askAboutArea() }
         model.findDeadlines = { [weak self] in self?.findDeadlines() }
         model.explainError = { [weak self] in self?.explainError() }
+        model.isWatchingErrors = { [weak self] in self?.errorWatcher.isOn ?? false }
+        model.watchErrors = { [weak self] on in
+            self?.errorWatcher.isOn = on
+            self?.errorToggle.state = on ? .on : .off
+            Toast.show(on ? "Watching terminals and IDEs for errors" : "No longer watching for errors", symbol: "ant")
+        }
+        let habits = HabitStore(file: HabitStore.defaultFile)
+        habits.appKey = { [weak self] in self?.model.appKey(for: $0) }
+        model.habitStore = habits
+        settings.forgetHabits = { [weak self] in habits.forget(); self?.model.updateSuggestions() }
+        settings.relatable = { [weak self] in self?.model.relatable() ?? ([], []) }
+        settings.trust = { habits.habits.isEmpty ? nil : habits.habits.trust }
+        habits.start()
 
         model.openSettings = { [weak self] in self?.openSettings() }
         model.showWelcome = { [weak self] in self?.showWelcome() }
@@ -184,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !panel.isVisible { showPanel() }
         return false
     }
+
+    func applicationWillTerminate(_ notification: Notification) { model.habitStore?.save() }
 
     // MARK: Shortcuts
 
@@ -732,17 +756,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Shows only what the integrations on this Mac can do, checked as the menu opens.
-    func menuWillOpen(_ menu: NSMenu) {
+    /// Here and not in menuWillOpen, where AppKit says not to add or remove items.
+    func menuNeedsUpdate(_ menu: NSMenu) {
         Integrations.refresh()
         let daybook = Integrations.isOn(.daybook)
         daybookItems.forEach { $0.isHidden = !daybook }
         focusItems[1].title = daybook ? "End Focus and Log It" : "End Focus"
+        errorToggle.state = errorWatcher.isOn ? .on : .off // it can turn itself off
         showPinned(in: menu)
     }
 
     // MARK: Pinned
 
-    /// Results pinned from the launcher (⌘K ▸ Pin to Menu Bar), at the top of the menu.
+    /// Results pinned from the launcher (⌘K ▸ Pin), at the top of the menu.
     /// Holding ⌥ turns each into Unpin.
     private func showPinned(in menu: NSMenu) {
         pinnedItems.forEach { menu.removeItem($0) }

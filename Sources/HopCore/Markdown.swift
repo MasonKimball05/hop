@@ -22,7 +22,11 @@ public enum Markdown {
         /// Display math, already turned into Unicode.
         case math(String)
         case rule
+        /// Every row has as many cells as the header.
+        case table(header: [String], alignments: [Alignment], rows: [[String]])
     }
+
+    public enum Alignment: Equatable, Sendable { case leading, center, trailing }
 
     public static func blocks(_ text: String) -> [Block] {
         var blocks: [Block] = []
@@ -81,6 +85,22 @@ public enum Markdown {
                 flush()
                 continue
             }
+            // | A | B |, then |---|---|, then rows until a line without a |.
+            if trimmed.contains("|"), index < lines.count, let alignments = tableRule(lines[index]) {
+                let header = tableCells(trimmed)
+                if header.count == alignments.count {
+                    flush()
+                    index += 1
+                    var rows: [[String]] = []
+                    while index < lines.count, lines[index].contains("|") {
+                        let cells = tableCells(lines[index]).prefix(header.count)
+                        rows.append(cells + Array(repeating: "", count: header.count - cells.count))
+                        index += 1
+                    }
+                    blocks.append(.table(header: header, alignments: alignments, rows: rows))
+                    continue
+                }
+            }
             if let heading = trimmed.firstMatch(of: #/^(#{1,6})\s+(.*)$/#) {
                 flush()
                 blocks.append(.heading(level: heading.1.count, text: String(heading.2)))
@@ -120,6 +140,37 @@ public enum Markdown {
         return blocks
     }
 
+    // MARK: Tables
+
+    /// A table row's cells. A \| is a | in the text.
+    private static func tableCells(_ line: String) -> [String] {
+        var line = line.trimmingCharacters(in: .whitespaces).replacing("\\|", with: "\u{0}")
+        if line.hasPrefix("|") { line.removeFirst() }
+        if line.hasSuffix("|") { line.removeLast() }
+        return line.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces).replacing("\u{0}", with: "|") }
+    }
+
+    /// The line under a table's header, |:---|---:|, as each column's alignment; nil for
+    /// anything else.
+    private static func tableRule(_ line: String) -> [Alignment]? {
+        guard line.contains("|") else { return nil }
+        let cells = tableCells(line)
+        guard cells.allSatisfy({ $0.wholeMatch(of: #/:?-+:?/#) != nil }) else { return nil }
+        return cells.map { cell in !cell.hasSuffix(":") ? .leading : cell.hasPrefix(":") ? .center : .trailing }
+    }
+
+    /// Column widths for a table in `available` points: as wide as their text if that
+    /// fits, otherwise squeezed, the widest most, but none below its `least` (its
+    /// longest word), in which case the table is wider than `available` and scrolls.
+    public static func columnWidths(_ natural: [Double], available: Double, least: [Double]) -> [Double] {
+        guard natural.reduce(0, +) > available else { return natural }
+        let smallest = zip(natural, least).map { min($0, $1) }
+        let spare = max(0, available - smallest.reduce(0, +))
+        let wanted = zip(natural, smallest).map { $0 - $1 }
+        let total = wanted.reduce(0, +)
+        return zip(smallest, wanted).map { total > 0 ? $0 + spare * $1 / total : $0 }
+    }
+
     // MARK: Plain text
 
     /// The answer as plain text, for pasting into another app: no **, #, ` or $,
@@ -135,6 +186,9 @@ public enum Markdown {
             case .code(_, let code): return code
             case .math(let math): return math
             case .rule: return nil
+            // Tabs, which spreadsheets and tables in documents take as columns.
+            case .table(let header, _, let rows):
+                return ([header] + rows).map { $0.map(inlinePlain).joined(separator: "\t") }.joined(separator: "\n")
             }
         }
         .joined(separator: "\n\n")

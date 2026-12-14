@@ -654,7 +654,7 @@ private struct WelcomeView: View {
             }
         }
         section("Good to know") {
-            tip("\u{2318}K", "Everything else a result can do: pin it to the menu bar, give it an alias or its own shortcut")
+            tip("\u{2318}K", "Everything else a result can do (or right-click it): pin it to the top, give it an alias or its own shortcut")
             tip("\u{2318}1\u{2013}9", "Runs one of the first nine results")
             tip("\u{2318}/", "Lists every key, while the launcher is open")
             Text("Extensions add your own commands: Settings \u{25B8} Extensions.")
