@@ -29,6 +29,17 @@ public enum Focus {
         return Command(minutes: length, label: label.isEmpty ? nil : label.joined(separator: " "))
     }
 
+    /// With no length given ("break").
+    public static let breakLength = 5
+
+    /// "break", "break 10", "break 15m": how long, or nil for anything else.
+    public static func breakMinutes(_ text: String) -> Int? {
+        let words = text.lowercased().split(separator: " ").map(String.init)
+        guard words.first == "break", words.count <= 2 else { return nil }
+        guard let length = words.dropFirst().first else { return breakLength }
+        return minutes(in: length).flatMap { (1...120).contains($0) ? $0 : nil }
+    }
+
     private static func minutes(in word: String) -> Int? {
         let lower = word.lowercased()
         if let match = lower.wholeMatch(of: #/(\d+)h(?:(\d+)m?)?/#) {
@@ -41,6 +52,13 @@ public enum Focus {
             return Int(match.1)
         }
         return nil
+    }
+
+    /// Whether `name` is the label or whole words in it: "calc" in "calc homework", not in
+    /// "calculator".
+    static func mentions(_ name: String, in label: String) -> Bool {
+        func words(_ text: String) -> String { " " + text.lowercased().split(separator: " ").joined(separator: " ") + " " }
+        return words(name) != "  " && words(label).contains(words(name))
     }
 
     /// The menu bar countdown: "24:13", or "1:05:00" for an hour or more.

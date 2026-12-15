@@ -7,7 +7,33 @@ extension AskModel {
     static let effortKey = "claudeEffort"
 
     /// What the draft could become, unless the list was closed with Escape.
-    var commandMatches: [SlashCommand.Match] { commandsClosed ? [] : SlashCommand.matches(draft) }
+    var commandMatches: [SlashCommand.Match] { commandsClosed ? [] : SlashCommand.matches(draft, prompts: AskPrompts.usable(prompts)) }
+
+    func parse(_ text: String) -> SlashCommand.Typed? { SlashCommand.parse(text, prompts: AskPrompts.usable(prompts)) }
+
+    /// Something for Hop or Claude Code to do, not a question for Claude. The user's own
+    /// commands are questions.
+    func isCommand(_ text: String) -> Bool {
+        switch parse(text) {
+        case nil, .prompt: false
+        case .command, .unknown: true
+        }
+    }
+
+    /// Read fresh each time the window opens, so edits to the file count.
+    func loadPrompts() {
+        let loaded = ConfigFile.load(AskPrompts.fileName, defaults: AskPrompts.defaults, in: setup.promptsFolder)
+        prompts = loaded.value
+        promptsError = loaded.error
+    }
+
+    func savePrompts() {
+        do {
+            try ConfigFile.save(prompts, to: AskPrompts.fileName, in: setup.promptsFolder)
+        } catch {
+            promptsError = "Couldn\u{2019}t save: \(error.localizedDescription)"
+        }
+    }
 
     func moveCommandSelection(_ delta: Int) {
         commandSelection = min(max(commandSelection + delta, 0), max(commandMatches.count - 1, 0))
@@ -21,7 +47,10 @@ extension AskModel {
 
     /// Runs a command from the list, or goes on to its options.
     func choose(_ match: SlashCommand.Match) {
-        if match.needsOption { draft = match.text + " " } else { send(match.text) }
+        // One of the user's own asks Claude something, so it waits for anything to add,
+        // unless it's typed out already.
+        let isTyped = draft.trimmingCharacters(in: .whitespaces).lowercased() == match.text.lowercased()
+        if match.needsOption || (match.prompt != nil && !isTyped) { draft = match.text + " " } else { send(match.text) }
     }
 
     /// Tab: fills in the selected one, to add to it.
@@ -33,8 +62,8 @@ extension AskModel {
 
     /// Whether an option is the one in use, for its tick.
     func isCurrent(_ match: SlashCommand.Match) -> Bool {
-        guard let option = match.option, [.model, .effort].contains(match.command) else { return false }
-        let saved = setup.defaults.string(forKey: match.command == .model ? Self.modelKey : Self.effortKey) ?? ""
+        guard let option = match.option, let command = match.command, [.model, .effort].contains(command) else { return false }
+        let saved = setup.defaults.string(forKey: command == .model ? Self.modelKey : Self.effortKey) ?? ""
         return option.value == (saved.isEmpty ? SlashCommand.defaultOption : saved)
     }
 
@@ -44,6 +73,19 @@ extension AskModel {
         case .model, .effort:
             guard let value = argument?.lowercased() else { return draft = "/\(command.rawValue) " }
             set(command, to: value)
+        case .web:
+            // "/web what's new in Swift" is for that question; on its own it's a switch.
+            switch argument?.lowercased() {
+            case nil: setWeb(!isWebOn)
+            case "on": setWeb(true)
+            case "off": setWeb(false)
+            default:
+                guard !isRunning else {
+                    draft = "/web " + (argument ?? "")
+                    return fail("Still answering; try again when it\u{2019}s done.")
+                }
+                send(argument, web: true)
+            }
         case .retry:
             let name = argument?.lowercased()
             retry(with: name == SlashCommand.sameOption ? nil : name)
@@ -87,7 +129,7 @@ extension AskModel {
     var retryable: Message? {
         guard let answer = messages.lastIndex(where: { $0.role == .claude }),
               let question = messages[..<answer].last(where: { $0.role == .user || $0.role == .watch }),
-              question.role == .user, SlashCommand.parse(question.text) == nil else { return nil }
+              question.role == .user, !isCommand(question.text) else { return nil }
         return messages[answer]
     }
 
@@ -102,11 +144,12 @@ extension AskModel {
             return fail("There\u{2019}s no model called \u{201C}\(name)\u{201D}. Try \(SlashCommand.retry.options.map(\.value).formatted(.list(type: .or))).")
         }
         let last = messages[..<index].last { $0.role == .user }
-        let question = last?.question ?? last?.text ?? ""
+        var question = last?.question ?? last?.text ?? ""
+        if case .prompt(let prompt, let argument)? = parse(question) { question = prompt.expanded(argument) }
         let shown = name.map { name in
             "Try again with " + (SlashCommand.retry.options.contains { $0.value == name } ? name.capitalized : name)
         } ?? "Try again"
-        ask(ClaudeCLI.retryPrompt(question), showing: shown, question: question, withScreen: false, usingArea: false, model: name)
+        ask(ClaudeCLI.retryPrompt(question), showing: shown, question: last?.question ?? question, withScreen: false, usingArea: false, model: name, web: last?.web == true || isWebOn)
     }
 
     /// ↑ and ↓ in the field: back and forward through what you've asked here, as long
@@ -127,6 +170,12 @@ extension AskModel {
             return !draft.isEmpty
         }
         return true
+    }
+
+    func setWeb(_ on: Bool) {
+        isWebOn = on
+        note(on ? "Claude can search the web, until you turn it off or start a new chat" : "No longer searching the web", symbol: "globe")
+        warmUp()
     }
 
     /// Kept for later conversations too, like the same choice in Settings. The running

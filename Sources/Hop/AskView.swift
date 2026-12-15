@@ -198,7 +198,7 @@ struct AskView: View {
                     if isWaiting {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text(model.messages.last?.withScreen == true ? "Looking at your screen\u{2026}" : "Thinking\u{2026}")
+                            Text(model.isSearching ? "Searching the web\u{2026}" : model.messages.last?.withScreen == true ? "Looking at your screen\u{2026}" : "Thinking\u{2026}")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -281,6 +281,8 @@ struct AskView: View {
     /// Commands matching what's typed after "/", or the typed command's options.
     private var commandList: some View {
         let matches = model.commandMatches
+        // Room for the longest name, up to a point.
+        let titleWidth = min(max(78, CGFloat(matches.map(\.title.count).max() ?? 0) * 7.5), 150)
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 1) {
@@ -289,7 +291,8 @@ struct AskView: View {
                             HStack(spacing: 10) {
                                 Text(match.title)
                                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                    .frame(width: 78, alignment: .leading)
+                                    .lineLimit(1)
+                                    .frame(width: titleWidth, alignment: .leading)
                                 Text(match.summary)
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
@@ -423,6 +426,15 @@ struct AskView: View {
                 .foregroundStyle(model.isListening ? Color.red : .secondary)
                 .symbolEffect(.pulse, isActive: model.isListening)
                 .help(model.isListening ? "Listening; click to send (or let go of \(Shortcuts.display(.talk)))" : "Ask out loud (or hold \(Shortcuts.display(.talk)) anywhere)")
+
+            // Only there while it's on, as a reminder and a way to turn it off.
+            if model.isWebOn {
+                Button("Stop Searching the Web", systemImage: "globe") { model.setWeb(false) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.hoverGlass)
+                    .foregroundStyle(theme.accent)
+                    .help("Claude can search the web in this chat. Click to turn it off.")
+            }
 
             TextField(model.isListening ? "Listening\u{2026}" : model.area != nil ? "Ask about this area\u{2026}" : model.messages.isEmpty ? "Ask about your screen\u{2026}" : "Follow up\u{2026}",
                       text: $model.draft, axis: .vertical)

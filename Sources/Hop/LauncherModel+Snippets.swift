@@ -146,7 +146,7 @@ extension LauncherModel {
             case .success(let result): translation.result = result
             case .failure(let problem): translation.problem = problem.message
             }
-            if mode == .search { refreshKeepingSelection() }
+            if mode.isSearch { refreshKeepingSelection() }
         }
     }
 

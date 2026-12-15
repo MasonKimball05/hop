@@ -16,8 +16,31 @@ extension LauncherModel {
         if row.delete != nil {
             out.append(RowAction(title: "Delete", symbol: "trash") { [unowned self] in deleteSelected() })
         }
-        if Pins.canPin(row.id) { out += [pinAction(row)] + bindingActions(row) }
+        if Pins.canPin(row.id) { out += [pinAction(row)] + focusAction(row) + bindingActions(row) }
+        if HiddenCommands.canHide(row.id) { out.append(hideAction(row)) }
         return out
+    }
+
+    /// ⌘K ▸ Hide from Commands (or Show in Commands): moves a command you don't use out
+    /// of the list the launcher opens with, to Hidden Commands at the bottom.
+    private func hideAction(_ row: Row) -> RowAction {
+        var hidden = HiddenCommands.load()
+        if hidden.contains(row.id) {
+            return RowAction(title: "Show in Commands", symbol: "eye") { [unowned self] in
+                hidden.show(row.id)
+                hidden.save()
+                refreshKeepingSelection()
+                message = "\u{201C}\(row.title)\u{201D} is back in Commands"
+            }
+        }
+        return RowAction(title: "Hide from Commands", symbol: "eye.slash") { [unowned self] in
+            hidden.hide(row.id)
+            hidden.save()
+            let index = selection  // (the next command, not the hidden one at the bottom)
+            refreshKeepingSelection()
+            if query.isEmpty { selection = min(index, rows.count - 1) }
+            message = "Moved \u{201C}\(row.title)\u{201D} to Hidden Commands at the bottom; typing its name still finds it"
+        }
     }
 
     /// ⌘K ▸ Pin (or Unpin): puts the result at the top of the launcher and Hop's menu.
@@ -40,6 +63,22 @@ extension LauncherModel {
             refreshKeepingSelection()
             message = "Pinned \u{201C}\(row.title)\u{201D} to the top of Hop and of its menu bar menu"
         }
+    }
+
+    /// During a focus session, ⌘K ▸ Pin for Calc Sessions: keeps the result at the
+    /// top in sessions like this one.
+    private func focusAction(_ row: Row) -> [RowAction] {
+        guard let session = focusSession else { return [] }
+        var kept = FocusApps.load()
+        let which = (session.label.map(Focus.logTitle) ?? session.space ?? "Focus") + " Sessions"
+        let isKept = kept.keys(for: session).contains(row.id)
+        return [RowAction(title: isKept ? "Unpin from \(which)" : "Pin for \(which)", symbol: "timer") { [unowned self] in
+            if isKept { kept.remove(row.id, for: session) } else { kept.add(row.id, for: session) }
+            kept.save()
+            refreshKeepingSelection()
+            message = isKept ? "\u{201C}\(row.title)\u{201D} no longer leads focus sessions like this one"
+                : "\u{201C}\(row.title)\u{201D} leads Hop and its menu in focus sessions like this one"
+        }]
     }
 
     /// Right-click: selects that row and lists what it can do, as ⌘K does.
@@ -146,7 +185,7 @@ extension LauncherModel {
 
     /// Starts (or stops) a Spotlight search when the query is "f …".
     func searchFilesIfAsked() {
-        guard mode == .search, let text = FileSearch.query(fromCommand: query.trimmingCharacters(in: .whitespaces)) else {
+        guard mode.isSearch, let text = FileSearch.query(fromCommand: searchText.trimmingCharacters(in: .whitespaces)) else {
             finder.cancel()
             fileQuery = nil
             return

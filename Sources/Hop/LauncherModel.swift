@@ -22,6 +22,8 @@ final class LauncherModel {
         case library
         case jobs
         case daybook
+        /// Finished focus sessions, added up.
+        case focusTime
         /// An extension command's list, with the argument it ran with.
         case extensionList(ExtensionCommand, String?)
         /// Giving a result (by key, with its title) an alias, a quick key or a shortcut.
@@ -30,6 +32,16 @@ final class LauncherModel {
         case setShortcut(String, String)
         /// Every key the launcher knows (⌘/).
         case keys
+        /// A command's own page, for what it takes ("Check Site": a site's address).
+        case command(CommandPage)
+
+        /// The main search, or a command's page, which searches as if its word were typed.
+        var isSearch: Bool {
+            switch self {
+            case .search, .command: true
+            default: false
+            }
+        }
 
         /// Whether keys pressed go to recording instead of the search field.
         var isRecordingKeys: Bool {
@@ -54,11 +66,13 @@ final class LauncherModel {
             case .library: "Library"
             case .jobs: "Jobs"
             case .daybook: "Daybook"
+            case .focusTime: "Focus Time"
             case .extensionList(let command, _): command.spec.name
             case .setAlias: "Alias"
             case .setQuickKey: "Quick Key"
             case .setShortcut: "Shortcut"
             case .keys: "Keyboard Shortcuts"
+            case .command(let page): page.name
             }
         }
 
@@ -173,7 +187,11 @@ final class LauncherModel {
     var startFocus: (Int, String?) -> Void = { _, _ in }
     var endFocus: () -> Void = {}
     var cancelFocus: () -> Void = {}
-    var focusStatus: () -> (label: String?, remaining: Int)? = { nil }
+    var focusStatus: () -> (session: FocusSession, remaining: Int)? = { nil }
+    var startBreak: (Int) -> Void = { _ in }
+    /// The break going on, and (if it followed a session) what goes back to focusing.
+    var breakStatus: () -> (remaining: Int, next: FocusNextPanel.Choice?)? = { nil }
+    @ObservationIgnored var focusLog = FocusLogStore(file: FocusLogStore.defaultFile)
     var showBrief: () -> Void = {}
     /// Ask Claude about (or be quizzed on) the page Eclipse is showing.
     var askAboutPage: () -> Void = {}
@@ -256,12 +274,14 @@ final class LauncherModel {
         case .ports: "Filter by port or process\u{2026}"
         case .library: "Search the media library\u{2026}"
         case .jobs: "Search your applications\u{2026}"
+        case .focusTime: "Filter by what it was for\u{2026}"
         case .daybook: "Filter today, or type \u{201C}task \u{2026}\u{201D} in the main search\u{2026}"
         case .extensionList(let command, _): extensionPlaceholder(command)
         case .setAlias(_, let title): "Type an alias for \(title), then Return\u{2026}"
         case .setQuickKey(_, let title): "Press a letter or digit for \(title)\u{2026}"
         case .setShortcut(_, let title): "Press the shortcut for \(title)\u{2026}"
         case .keys: "Filter keyboard shortcuts\u{2026}"
+        case .command(let page): page.prompt + "\u{2026}"
         }
     }
 
@@ -420,6 +440,8 @@ final class LauncherModel {
         case .library: libraryRows(for: query.trimmingCharacters(in: .whitespaces))
         case .jobs: jobRows()
         case .daybook: daybookRows()
+        case .focusTime: focusTimeRows()
+        case .command(let page): commandPageRows(page)
         case .extensionList(let command, _): extensionListRows(command)
         case .setAlias(let key, let title): aliasRows(key: key, title: title)
         case .setQuickKey(let key, let title): quickKeyRows(key: key, title: title)
@@ -437,7 +459,29 @@ final class LauncherModel {
         var needs: Integration?
         /// What it types into the search field, for Tab.
         var fills: String?
+        /// With `fills`: it opens a page of its own, saying this, rather than running.
+        var prompt: String?
         let run: @MainActor (LauncherModel) -> Void
+
+        var page: CommandPage? {
+            guard let fills, let prompt else { return nil }
+            return CommandPage(name: name, word: fills, prompt: prompt, symbol: symbol)
+        }
+    }
+
+    /// A command's page: what's typed there is searched as if after its word.
+    struct CommandPage: Equatable {
+        let name: String
+        /// "check ", with its space.
+        let word: String
+        let prompt: String
+        let symbol: String
+    }
+
+    /// What the search's results are for: on a command's page, its word and what's typed.
+    var searchText: String {
+        if case .command(let page) = mode { return page.word + query }
+        return query
     }
 
     var commands: [Command] {
@@ -448,7 +492,9 @@ final class LauncherModel {
         let daybook = Integrations.isOn(.daybook)
         return [
             Command(name: "Ask Claude", subtitle: "About what's on your screen; \(Shortcuts.display(.ask)) opens it from anywhere", symbol: "sparkles") { $0.ask(nil) },
-            Command(name: "Focus Timer", subtitle: "Type \u{201C}focus 45m calc\u{201D}: a countdown in the menu bar" + (daybook ? ", logged to Daybook" : ""), symbol: "timer", fills: "focus ") { $0.query = "focus " },
+            Command(name: "Focus Timer", subtitle: "Type \u{201C}focus 45m calc\u{201D}: a countdown in the menu bar" + (daybook ? ", logged to Daybook" : ""), symbol: "timer", fills: "focus ", prompt: "How long, and what for: 45m calc") { $0.query = "focus " },
+            Command(name: "Focus Time", subtitle: "How long you\u{2019}ve focused today, this week and last week, by what it was for", symbol: "chart.bar.fill") { $0.enter(.focusTime) },
+            Command(name: "Take a Break", subtitle: "\(Focus.breakLength) minutes, counted down in the menu bar; type \u{201C}break 10\u{201D} for longer", symbol: "cup.and.saucer.fill") { $0.hide(); $0.startBreak(Focus.breakLength) },
             Command(name: "Today\u{2019}s Brief", subtitle: "This morning\u{2019}s Daybook brief, right here", symbol: "sun.horizon", needs: .daybook) { $0.showBrief() },
             Command(name: "Past Conversations", subtitle: "Search and reopen earlier Ask Claude conversations", symbol: "clock.arrow.circlepath") { $0.askHistory() },
             Command(name: "Quiz Me", subtitle: "Claude quizzes you on today\u{2019}s study notes, one question at a time", symbol: "questionmark.square.dashed") { $0.quiz() },
@@ -462,15 +508,15 @@ final class LauncherModel {
                 $0.hide()
                 $0.watchErrors(!$0.isWatchingErrors())
             },
-            Command(name: "Eclipse Tabs", subtitle: "Switch to any tab in any Space: type \u{201C}tab canvas\u{201D}", symbol: "safari", needs: .eclipse, fills: "tab ") { $0.query = "tab " },
-            Command(name: "Eclipse Spaces", subtitle: "Switch Eclipse to a Space: type \u{201C}space school\u{201D}", symbol: "square.stack.3d.up", needs: .eclipse, fills: "space ") { $0.query = "space " },
+            Command(name: "Eclipse Tabs", subtitle: "Switch to any tab in any Space: type \u{201C}tab canvas\u{201D}", symbol: "safari", needs: .eclipse, fills: "tab ", prompt: "Search your tabs") { $0.query = "tab " },
+            Command(name: "Eclipse Spaces", subtitle: "Switch Eclipse to a Space: type \u{201C}space school\u{201D}", symbol: "square.stack.3d.up", needs: .eclipse, fills: "space ", prompt: "Search your Spaces") { $0.query = "space " },
             Command(name: "Ask About Eclipse Page", subtitle: "The page you\u{2019}re on in Eclipse, all of its text, attached to Ask Claude", symbol: "sparkles.rectangle.stack", needs: .eclipse) { $0.hide(); $0.askAboutPage() },
             Command(name: "Quiz Me on Eclipse Page", subtitle: "Claude quizzes you on the page you\u{2019}re reading in Eclipse", symbol: "questionmark.square.dashed", needs: .eclipse) { $0.hide(); $0.quizOnPage() },
-            Command(name: "Eclipse Archive", subtitle: "Tabs Eclipse tidied away: type \u{201C}archive canvas\u{201D} to bring one back", symbol: "archivebox", needs: .eclipse, fills: "archive ") { $0.query = "archive " },
-            Command(name: "Eclipse Notes", subtitle: "Search your Eclipse notes: type \u{201C}note essay\u{201D}", symbol: "note.text", needs: .eclipse, fills: "note ") { $0.query = "note " },
-            Command(name: "Eclipse History", subtitle: "Pages you\u{2019}ve visited in Eclipse: type \u{201C}h swift docs\u{201D}", symbol: "clock.arrow.circlepath", needs: .eclipse, fills: "h ") { $0.query = "h " },
-            Command(name: "Search Pages You\u{2019}ve Read", subtitle: "By what was on them, from Eclipse\u{2019}s index: type \u{201C}page diffie hellman\u{201D}", symbol: "text.page.badge.magnifyingglass", needs: .eclipse, fills: "page ") { $0.query = "page " },
-            Command(name: "Search Files", subtitle: "By name, from Spotlight: type \u{201C}f syllabus\u{201D}", symbol: "doc.text.magnifyingglass", fills: "f ") { $0.query = "f " },
+            Command(name: "Eclipse Archive", subtitle: "Tabs Eclipse tidied away: type \u{201C}archive canvas\u{201D} to bring one back", symbol: "archivebox", needs: .eclipse, fills: "archive ", prompt: "Search tabs Eclipse tidied away") { $0.query = "archive " },
+            Command(name: "Eclipse Notes", subtitle: "Search your Eclipse notes: type \u{201C}note essay\u{201D}", symbol: "note.text", needs: .eclipse, fills: "note ", prompt: "Search your notes") { $0.query = "note " },
+            Command(name: "Eclipse History", subtitle: "Pages you\u{2019}ve visited in Eclipse: type \u{201C}h swift docs\u{201D}", symbol: "clock.arrow.circlepath", needs: .eclipse, fills: "h ", prompt: "Search pages you\u{2019}ve visited") { $0.query = "h " },
+            Command(name: "Search Pages You\u{2019}ve Read", subtitle: "By what was on them, from Eclipse\u{2019}s index: type \u{201C}page diffie hellman\u{201D}", symbol: "text.page.badge.magnifyingglass", needs: .eclipse, fills: "page ", prompt: "Search what was on pages you\u{2019}ve read") { $0.query = "page " },
+            Command(name: "Search Files", subtitle: "By name, from Spotlight: type \u{201C}f syllabus\u{201D}", symbol: "doc.text.magnifyingglass", fills: "f ", prompt: "Search files by name") { $0.query = "f " },
             Command(name: "Clipboard History", subtitle: "Search and paste recent copies", symbol: "doc.on.clipboard") { $0.enter(.clipboard) },
             Command(name: "Snippets", subtitle: "Saved text to paste, with {date} and {clipboard}", symbol: "text.quote") { $0.enter(.snippets) },
             Command(name: "Repos", subtitle: "Git projects in \(Repos.folderName): open in the right IDE, terminal, GitHub", symbol: "folder.badge.gearshape") { $0.enter(.repos) },
@@ -481,12 +527,12 @@ final class LauncherModel {
             Command(name: "Homebase", subtitle: "The apps homebase runs: status, start, stop, restart", symbol: "server.rack", needs: .homebase) { $0.enter(.homebase) },
             Command(name: "Due Dates to Daybook", subtitle: "Claude reads the due dates on a syllabus or assignment page; check them, then add them as tasks", symbol: "calendar.badge.plus", needs: .daybook) { $0.findDeadlines() },
             Command(name: "Daybook", subtitle: "Today's events, tasks due and countdowns; check tasks off", symbol: "calendar", needs: .daybook) { $0.enter(.daybook) },
-            Command(name: "Add Task", subtitle: "To Daybook: type \u{201C}task submit report friday 3pm\u{201D}", symbol: "checklist", needs: .daybook, fills: "task ") { $0.query = "task " },
-            Command(name: "Log Activity", subtitle: "Time spent, to Daybook: type \u{201C}log study 10-11pm\u{201D}", symbol: "clock.badge.checkmark", needs: .daybook, fills: "log ") { $0.query = "log " },
+            Command(name: "Add Task", subtitle: "To Daybook: type \u{201C}task submit report friday 3pm\u{201D}", symbol: "checklist", needs: .daybook, fills: "task ", prompt: "The task, and when: submit report friday 3pm") { $0.query = "task " },
+            Command(name: "Log Activity", subtitle: "Time spent, to Daybook: type \u{201C}log study 10-11pm\u{201D}", symbol: "clock.badge.checkmark", needs: .daybook, fills: "log ", prompt: "What, and when: study 10-11pm") { $0.query = "log " },
             Command(name: "Time Recap", subtitle: "This week in Daybook: free time, coding, logged", symbol: "chart.bar", needs: .daybook) {
                 $0.sendToDaybook(Daybook.showLink("time"), activate: true)
             },
-            Command(name: "Check Site", subtitle: "Grade a site's HTTPS and headers: type \u{201C}check example.com\u{201D}", symbol: "checkmark.shield", fills: "check ") { $0.query = "check " },
+            Command(name: "Check Site", subtitle: "Grade a site's HTTPS and headers: type \u{201C}check example.com\u{201D}", symbol: "checkmark.shield", fills: "check ", prompt: "A site\u{2019}s address, like example.com") { $0.query = "check " },
             Command(name: "Hop Settings", subtitle: "Integrations, shortcuts, Claude\u{2019}s model, notes and projects folders", symbol: "gearshape") { $0.openSettings() },
             Command(name: "Check for Updates", subtitle: "Hop \(Build.version); installs a newer version if there is one", symbol: "arrow.down.circle") {
                 $0.hide()
@@ -534,11 +580,12 @@ final class LauncherModel {
     /// The main search: special inputs first (a site check, a calculation, a
     /// translation, a web search), then everything findable by name, then a
     /// web search as the fallback.
-    private func searchRows() -> [Row] {
-        let text = query.trimmingCharacters(in: .whitespaces)
+    /// `everything` false: only the results for a command's word, for its page.
+    private func searchRows(everything: Bool = true) -> [Row] {
+        let text = searchText.trimmingCharacters(in: .whitespaces)
         var out: [Row] = []
 
-        if let question = question(in: text) {
+        if everything, let question = question(in: text) {
             out.append(Row(id: "ask", title: "Ask Claude: \u{201C}\(question)\u{201D}", subtitle: "Sends a screenshot of your screen with the question",
                            icon: .symbol("sparkles", .systemOrange), actionName: "Ask") { [unowned self] in ask(question) })
         }
@@ -555,8 +602,10 @@ final class LauncherModel {
                 hide()
             })
         }
+        if let row = breakStartRow(for: text) { out.append(row) }
+        if text.isEmpty, let row = breakRunningRow() { out.append(row) }
         if text.isEmpty, let running = focusStatus() {
-            let what = running.label.map { " on \($0)" } ?? ""
+            let what = running.session.label.map { " on \($0)" } ?? ""
             out.append(Row(id: "focus-running", title: "Focus\(what): \(Focus.clock(running.remaining)) left",
                            subtitle: daybook ? "Return ends it now and logs the time; \u{2318}K to cancel instead" : "Return ends it now",
                            icon: .symbol("timer", .systemOrange), actionName: daybook ? "End and Log" : "End",
@@ -598,18 +647,34 @@ final class LauncherModel {
                            accessory: link.keyword, actionName: "Search") { [unowned self] in open(url) })
         }
 
+        guard everything else { return out + eclipseRows.trailing }
+        // A command's word typed with nothing after it ("check "), and nothing to show
+        // yet: its page, in place of the command itself.
+        var waiting: Command?
+        if out.isEmpty, let command = commands.first(where: { $0.fills.map { query.lowercased() == $0 } ?? false }), let page = command.page {
+            waiting = command
+            out.append(Row(id: "waiting:" + command.name, title: command.name, subtitle: page.prompt,
+                           icon: .symbol(command.symbol), accessory: "Command", actionName: "Open Command") { [unowned self] in
+                enter(.command(page))
+            })
+        }
+
         let empty = text.isEmpty
         var candidates = apps.map(Candidate.app)
         let extensionCommands = ExtensionStore.commands
         candidates += commands.map(Candidate.command) + SystemCommand.all.map(Candidate.system)
         candidates += extensionCommands.map(Candidate.extensionCommand)
         if !empty { candidates += quicklinks.map(Candidate.link) + snippets.map(Candidate.snippet) }
+        // Nothing typed yet: after the pins and suggestions, the commands, then the most
+        // used apps, then the commands you hid (found by name as ever).
+        let hidden = HiddenCommands.load()
+        let listed = commands.map(Candidate.command) + extensionCommands.map(Candidate.extensionCommand)
         let ranked: [Candidate] = empty
-            // Nothing typed yet: after the pins and suggestions, the commands, then the
-            // most used apps.
-            ? commands.map(Candidate.command) + extensionCommands.map(Candidate.extensionCommand) + Ranking.rank(apps.map(Candidate.app), query: "", name: \.name, key: \.key, usage: usage, limit: 40)
+            ? listed.filter { !hidden.contains($0.key) } + Ranking.rank(apps.map(Candidate.app), query: "", name: \.name, key: \.key, usage: usage, limit: 40)
             : Ranking.rank(candidates, query: text, name: \.name, key: \.key, usage: usage, extra: suggestions.boosts, limit: 40)
         var found = ranked.map(row(for:))
+        if let waiting { found.removeAll { $0.id == "cmd:" + waiting.name } }
+        var hiddenRows = empty ? listed.filter { hidden.contains($0.key) }.map(row(for:)) : []
         // An alias typed exactly: its result first.
         if let key = bindings.key(forAlias: text), let aliased = rows(forKeys: [key]).first {
             found.removeAll { $0.id == key }
@@ -619,11 +684,13 @@ final class LauncherModel {
             let leading = leadingRows()
             let shown = Set(leading.map(\.id))
             found.removeAll { shown.contains($0.id) }
-            if !found.isEmpty { found[0].section = "Commands" }
+            hiddenRows.removeAll { shown.contains($0.id) }
+            if let first = found.first, !first.id.hasPrefix("app:") { found[0].section = "Commands" }
             if let app = found.firstIndex(where: { $0.id.hasPrefix("app:") }) { found[app].section = "Apps" }
+            if !hiddenRows.isEmpty { hiddenRows[0].section = "Hidden Commands" }
             out += leading
         }
-        out += found
+        out += found + hiddenRows
         out += eclipseRows.trailing
 
         // Always offer a web search for whatever was typed, last.
@@ -653,7 +720,9 @@ final class LauncherModel {
                        }, actions: appActions(app.url), copyText: app.url.path, fileURL: app.url)
         case .command(let command):
             return Row(id: candidate.key, title: command.name, subtitle: command.subtitle, icon: .symbol(command.symbol),
-                       accessory: "Command", actionName: "Open Command", action: { [unowned self] in command.run(self) }, completion: command.fills)
+                       accessory: "Command", actionName: "Open Command", action: { [unowned self] in
+                           if let page = command.page { enter(.command(page)) } else { command.run(self) }
+                       }, completion: command.fills)
         case .system(let command):
             return Row(id: candidate.key, title: command.name, subtitle: command.subtitle, icon: .symbol(command.symbol),
                        accessory: "System", actionName: command.actionName) { [unowned self] in run(command) }
@@ -677,6 +746,15 @@ final class LauncherModel {
     /// The pinned results, in order, as rows ready to run from the menu bar. One whose
     /// app was removed or whose extension is off is left out, and stays pinned for
     /// when it's back.
+    /// A command's page: its results for what's typed, or what to type.
+    private func commandPageRows(_ page: CommandPage) -> [Row] {
+        let found = searchRows(everything: false)
+        guard found.isEmpty else { return found }
+        let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        return [Row(id: "page-prompt", title: typed ? "Keep typing" : page.prompt, subtitle: typed ? page.prompt : nil,
+                    icon: .symbol(page.symbol), actionName: "") { [unowned self] in message = page.prompt }]
+    }
+
     func pinnedRows() -> [Row] {
         rows(forKeys: Pins.load().keys)
     }

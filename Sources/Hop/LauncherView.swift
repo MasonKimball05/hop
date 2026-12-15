@@ -68,6 +68,13 @@ struct LauncherView: View {
             fieldFocused = true
             resetPointer()
         }
+        // The command's name narrows the field while you're typing in it, and the field kept
+        // its text where it was, cut off along the bottom. Stepping out of the field and back
+        // in, once the name is in place, sets it out afresh.
+        .onChange(of: model.mode.title) {
+            fieldFocused = false
+            Task { @MainActor in fieldFocused = true }
+        }
         .onChange(of: model.query) { resetPointer() }
         .onChange(of: model.selection) { resetPointer() }
         .onChange(of: model.actionSelection) { resetPointer() }
@@ -297,6 +304,8 @@ struct LauncherView: View {
         case .library: "Plays in Media Player, resuming where any Mac left off"
         case .jobs: "From Job Tracker at \(Self.host("jobTrackerURL"))"
         case .daybook: "From Daybook; Return on a task checks it off"
+        case .focusTime: "Kept on this Mac for a year \u{00B7} \u{2318}\u{232B} removes one"
+        case .command: "Escape goes back to the search"
         case .extensionList(let command, _): "From the \(command.extensionName) extension"
         }
     }

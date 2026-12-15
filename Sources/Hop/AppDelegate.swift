@@ -105,9 +105,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let habits = HabitStore(file: HabitStore.defaultFile)
         habits.appKey = { [weak self] in self?.model.appKey(for: $0) }
+        habits.focus = { [weak self] in
+            // Read again if Eclipse has saved since, for a session started there.
+            if Integrations.isOn(.eclipse) { self?.model.loadEclipse() }
+            return self?.model.focusSession
+        }
         model.habitStore = habits
         settings.forgetHabits = { [weak self] in habits.forget(); self?.model.updateSuggestions() }
         settings.relatable = { [weak self] in self?.model.relatable() ?? ([], []) }
+        settings.focusTrust = { habits.habits.focused.isEmpty ? nil : habits.habits.focusTrust }
         settings.trust = { habits.habits.isEmpty ? nil : habits.habits.trust }
         habits.start()
 
@@ -159,10 +165,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.taken = taken
         model.startFocus = { [weak self] minutes, label in self?.startFocus(minutes: minutes, label: label) }
         model.endFocus = { [weak self] in self?.focus.finish() }
+        model.startBreak = { [weak self] in self?.focus.rest(minutes: $0) }
+        model.breakStatus = { [weak self] in
+            guard let self, let session = focus.session, session.isResting else { return nil }
+            return (focus.remaining, again(after: session))
+        }
+        focus.offerNext = { [weak self] in self?.offerNext(after: $0, saying: $1) }
         model.cancelFocus = { [weak self] in self?.focus.cancel() }
         model.focusStatus = { [weak self] in
-            guard let self, let session = focus.session else { return nil }
-            return (session.label, focus.remaining)
+            guard let self, let session = focus.session, !session.isResting else { return nil }
+            return (FocusSession(label: session.label, space: session.space), focus.remaining)
         }
         model.showBrief = { [weak self] in self?.showBrief() }
         model.askAboutPage = { [weak self] in
@@ -490,19 +502,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let session {
             statusItem.length = NSStatusItem.variableLength
             button.imagePosition = .imageLeading
-            button.attributedTitle = NSAttributedString(string: " " + Focus.clock(remaining), attributes: [
+            button.attributedTitle = NSAttributedString(string: (session.isResting ? " Break " : " ") + Focus.clock(remaining), attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
-            let what = session.label.map { " on \($0)" } ?? ""
-            focusItems.first?.title = "Focus\(what): \(Focus.clock(remaining)) left"
+            let what = session.isResting ? "Break" : "Focus" + (session.label.map { " on \($0)" } ?? "")
+            focusItems.first?.title = "\(what): \(Focus.clock(remaining)) left"
+            focusItems.first?.image = NSImage(systemSymbolName: session.isResting ? "cup.and.saucer.fill" : "timer", accessibilityDescription: nil)
         } else {
             button.attributedTitle = NSAttributedString(string: "")
             statusItem.length = NSStatusItem.squareLength
         }
         focusItems.forEach { $0.isHidden = session == nil }
+        focusItems[2].isHidden = session?.isResting ?? true // a break has nothing to cancel
     }
 
     private func startFocus(minutes: Int, label: String?) {
-        focus.start(minutes: minutes, label: label, space: model.focusSpace(for: label))
+        let space = model.focusSpace(for: label)
+        startFocus(minutes: minutes, label: label, space: space)
+        openApps(for: FocusSession(label: label, space: space?.name))
+    }
+
+    private func startFocus(minutes: Int, label: String?, space: (name: String, returnTo: String?)?, planned: Int? = nil) {
+        FocusNextPanel.close()
+        focus.start(minutes: minutes, label: label, space: space,
+                    blocksSites: Integrations.isOn(.eclipse) && EclipseControl.blocksSites, planned: planned)
+    }
+
+    /// Opens what's chosen to open with this session, behind what you're using. Not what's
+    /// open already, which opening again could bring a new window up in.
+    private func openApps(for session: FocusSession) {
+        let open = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL.map(LauncherModel.realPath) })
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        for app in FocusApps.load().appsToOpen(for: session) where !open.contains(LauncherModel.realPath(app)) {
+            NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
+                if let error { HopLog.shared.error("Couldn\u{2019}t open an app for a focus session: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    // MARK: After a session or break
+
+    private func offerNext(after session: FocusTimer.Session, saying text: String) {
+        var choices: [FocusNextPanel.Choice] = []
+        if session.isResting {
+            choices.append(again(after: session) ?? .init(title: "Focus \(Focus.defaultMinutes) min", symbol: "timer") { [weak self] in
+                self?.startFocus(minutes: Focus.defaultMinutes, label: nil)
+            })
+        } else {
+            choices.append(.init(title: "\(Focus.breakLength) min Break", symbol: "cup.and.saucer.fill") { [weak self] in self?.focus.rest(minutes: Focus.breakLength) })
+            choices.append(.init(title: "10 More Minutes", symbol: "plus") { [weak self] in self?.goOn(10, after: session) })
+            if let again = again(after: session) { choices.append(again) }
+        }
+        FocusNextPanel.show(text, symbol: session.isResting ? "cup.and.saucer.fill" : "checkmark.circle.fill", choices: choices)
+    }
+
+    /// The same session once more; nil for a break that didn't follow one.
+    private func again(after session: FocusTimer.Session) -> FocusNextPanel.Choice? {
+        guard let minutes = session.planned else { return nil }
+        let what = session.label.map { " on \(Focus.logTitle($0))" } ?? ""
+        return .init(title: "Focus\(what) for \(Focus.length(minutes))", symbol: "arrow.clockwise") { [weak self] in self?.goOn(minutes, after: session) }
+    }
+
+    private func goOn(_ minutes: Int, after session: FocusTimer.Session) {
+        // Straight after a session, the Spaces it used: Eclipse has just been told to go back,
+        // which its saved file doesn't show yet. After a break, wherever you are now.
+        let same = session.space.map { (name: $0, returnTo: session.returnTo) }
+        let space = session.isResting ? model.focusSpace(for: session.label) : EclipseControl.isRunning ? same : nil
+        startFocus(minutes: minutes, label: session.label, space: space, planned: session.planned)
     }
 
     @objc private func endFocusFromMenu() { focus.finish() }
@@ -761,35 +827,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Integrations.refresh()
         let daybook = Integrations.isOn(.daybook)
         daybookItems.forEach { $0.isHidden = !daybook }
-        focusItems[1].title = daybook ? "End Focus and Log It" : "End Focus"
+        focusItems[1].title = focus.session?.isResting == true ? "End Break" : daybook ? "End Focus and Log It" : "End Focus"
         errorToggle.state = errorWatcher.isOn ? .on : .off // it can turn itself off
         showPinned(in: menu)
     }
 
     // MARK: Pinned
 
-    /// Results pinned from the launcher (⌘K ▸ Pin), at the top of the menu.
+    /// Results pinned from the launcher (⌘K ▸ Pin), at the top of the menu, after any
+    /// kept for the focus session going on.
     /// Holding ⌥ turns each into Unpin.
     private func showPinned(in menu: NSMenu) {
         pinnedItems.forEach { menu.removeItem($0) }
         pinnedItems = []
         ExtensionStore.reload()
-        pinnedRows = model.pinnedRows()
+        let focusRows = model.focusRows(), kept = Set(focusRows.map(\.id))
+        pinnedRows = focusRows + model.pinnedRows().filter { !kept.contains($0.id) }
         guard !pinnedRows.isEmpty, let at = menu.items.firstIndex(of: errorItem) else { return }
-        var items = [NSMenuItem.sectionHeader(title: "Pinned")]
+        var items: [NSMenuItem] = []
+        if let session = model.focusSession, !focusRows.isEmpty { items.append(.sectionHeader(title: session.title)) }
         for (index, row) in pinnedRows.enumerated() {
+            if index == focusRows.count { items.append(.sectionHeader(title: "Pinned")) }
             let item = NSMenuItem(title: row.title, action: #selector(runPinned(_:)), keyEquivalent: "")
             item.image = menuIcon(row.icon)
             item.tag = index
             item.target = self
             item.toolTip = row.subtitle
+            items.append(item)
+            guard index >= focusRows.count else { continue }
             let unpin = NSMenuItem(title: "Unpin \u{201C}\(row.title)\u{201D}", action: #selector(unpin(_:)), keyEquivalent: "")
             unpin.image = NSImage(systemSymbolName: "pin.slash", accessibilityDescription: nil)
             unpin.tag = index
             unpin.target = self
             unpin.isAlternate = true
             unpin.keyEquivalentModifierMask = .option
-            items += [item, unpin]
+            items.append(unpin)
         }
         items.append(.separator())
         for (offset, item) in items.enumerated() { menu.insertItem(item, at: at + offset) }

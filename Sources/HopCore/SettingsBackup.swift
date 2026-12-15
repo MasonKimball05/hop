@@ -35,7 +35,7 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
     }
 
     /// The configuration files in Hop's Application Support folder that come along.
-    public static let fileNames = ["quicklinks.json", Snippets.fileName]
+    public static let fileNames = ["quicklinks.json", Snippets.fileName, AskPrompts.fileName]
 
     /// Limits, so a backup stays a settings file: per extension file, and in all.
     static let fileLimit = 2 * 1024 * 1024
@@ -47,7 +47,7 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
     /// (update checks, what's been read, window places), what turns extensions on, and
     /// which `claude` to run.
     static let excludedKeys: Set<String> = [
-        "updates.lastCheck", "updates.installed", "updates.skipped",
+        "focusSession", "updates.lastCheck", "updates.installed", "updates.skipped",
         "welcomeShown", "welcomeResume", "diagnostics.lastLaunch", "whatsNew.seenVersion", "settings.tab",
         "eclipseOpenedItems", "eclipseSeenChanges",
         "extensions.enabled", "claudePath", "integrationsHidden",

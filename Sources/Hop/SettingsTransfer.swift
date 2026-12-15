@@ -73,6 +73,7 @@ enum SettingsTransfer {
         var replaces = ["settings and shortcuts"]
         if backup.files["quicklinks.json"] != nil { replaces.append("quicklinks") }
         if backup.files[Snippets.fileName] != nil { replaces.append("snippets") }
+        if backup.files[AskPrompts.fileName] != nil { replaces.append("Ask Claude commands") }
         lines.append("It replaces your \(ListFormatter.localizedString(byJoining: replaces)); settings it doesn\u{2019}t have stay as they are. The files it replaces are kept in Hop\u{2019}s Application Support folder.")
         let names = backup.extensionNames
         if !names.isEmpty {

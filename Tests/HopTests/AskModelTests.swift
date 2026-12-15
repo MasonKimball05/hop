@@ -17,6 +17,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   [[ "${args[i]}" == "--resume" ]] && resume="${args[i+1]}"
   [[ "${args[i]}" == "--model" ]] && model="${args[i+1]}"
   [[ "${args[i]}" == "--effort" ]] && effort="${args[i+1]}"
+  [[ "${args[i]}" == "--tools" ]] && tools="${args[i+1]}"
 done
 if [[ "$resume" == missing* ]]; then
   echo "No conversation found with session ID: $resume" >&2
@@ -38,7 +39,12 @@ while IFS= read -r line; do
     echo '{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"'"$session"'"}'
     continue
   fi
+  if [[ "$text" == *"look it up"* ]]; then
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Let me check."}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"WebSearch","input":{}}}}'
+  fi
   reply="turn $turn: ${text:0:60}"
+  [[ "$text" == *"which tools"* ]] && reply="tools:[$tools] resumed:${resume:+yes}"
   [[ "$text" == "which model"* || "$text" == "Answer my most recent"* ]] && reply="$model $effort resumed:${resume:+yes}"
   reply=${reply//\\/}
   reply=${reply//\"/}
@@ -66,7 +72,7 @@ private struct Harness {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         let shot = Self.shot()
         let defaults = UserDefaults(suiteName: folder.lastPathComponent)!
-        model = AskModel(setup: .init(folder: folder.appending(path: "Ask"), claude: fake, defaults: defaults, capture: { _ in
+        model = AskModel(setup: .init(folder: folder.appending(path: "Ask"), claude: fake, promptsFolder: folder, defaults: defaults, capture: { _ in
             try? await Task.sleep(for: captureDelay)
             return shot
         }, readText: { _, _ in
@@ -124,6 +130,84 @@ private func eventually(_ seconds: Double = 10, _ condition: () -> Bool) async -
 
 @MainActor
 @Suite struct AskModelTests {
+    // MARK: Searching the web
+
+    @Test func webIsOffUntilAskedForAndOnlyForWhatIsTyped() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        func tools(_ send: () -> Void) async -> String? {
+            let before = ask.model.messages.count { $0.role == .claude }
+            send()
+            _ = await eventually { !ask.model.isRunning && ask.model.messages.count { $0.role == .claude } > before }
+            return ask.lastReply
+        }
+        #expect(await tools { ask.model.send("which tools") } == "tools:[] resumed:")
+        // For one question, then without it again, all in the same conversation.
+        #expect(await tools { ask.model.send("/web which tools") } == "tools:[WebSearch] resumed:yes")
+        #expect(ask.model.messages.last { $0.role == .user }?.text == "which tools" && !ask.model.isWebOn)
+        #expect(await tools { ask.model.send("which tools") } == "tools:[] resumed:yes")
+        // On for the chat, but not for what Hop sends itself.
+        ask.model.send("/web")
+        #expect(ask.model.isWebOn)
+        #expect(await tools { ask.model.send("which tools") } == "tools:[WebSearch] resumed:yes")
+        #expect(await tools { ask.model.explain("which tools", from: nil) } == "tools:[] resumed:yes")
+        ask.model.newChat()
+        #expect(!ask.model.isWebOn)
+        #expect(await tools { ask.model.send("which tools") } == "tools:[] resumed:")
+    }
+
+    @Test func whatComesAfterASearchIsItsOwnParagraph() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.send("/web look it up")
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply != nil })
+        #expect(ask.lastReply == "Let me check.\n\nturn 1: look it up" && !ask.model.isSearching, "\(ask.state)")
+    }
+
+    // MARK: Your own "/" commands
+
+    @Test func ownCommandsAskTheirPromptAndShowWhatWasTyped() async throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.prompts = [AskPrompt(name: "cards", prompt: "Make cards on {input}, please")]
+        // From the list it waits for something to add; typed out, it goes.
+        ask.model.draft = "/ca"
+        ask.model.submit()
+        #expect(ask.model.draft == "/cards " && ask.model.messages.isEmpty)
+        ask.model.draft += "cells"
+        ask.model.submit()
+        #expect(await eventually { !ask.model.isRunning && ask.lastReply != nil })
+        #expect(ask.lastReply == "turn 1: Make cards on cells, please")
+        #expect(ask.model.messages.first?.text == "/cards cells")
+        // It's a question: it can be asked again, and recalled as typed.
+        #expect(ask.model.retryable != nil)
+        #expect(ask.model.recall(1) && ask.model.draft == "/cards cells")
+        ask.model.draft = ""
+        ask.model.retry()
+        #expect(await eventually { !ask.model.isRunning && ask.model.messages.count { $0.role == .claude } == 2 })
+        // And its conversation goes in the history.
+        ask.model.newChat()
+        ask.model.toggleHistory()
+        #expect(ask.model.history.map(\.title) == ["/cards cells"])
+    }
+
+    @Test func ownCommandsAreKeptInAFile() throws {
+        let ask = try Harness()
+        defer { ask.cleanUp() }
+        ask.model.loadPrompts()
+        #expect(ask.model.prompts == AskPrompts.defaults && ask.model.promptsError == nil)
+        ask.model.prompts = [AskPrompt(name: "one", prompt: "First")]
+        ask.model.savePrompts()
+        ask.model.prompts = []
+        ask.model.loadPrompts()
+        #expect(ask.model.prompts.map(\.name) == ["one"])
+        let file = ask.folder.appending(path: AskPrompts.fileName)
+        try Data("not json".utf8).write(to: file)
+        ask.model.loadPrompts()
+        #expect(ask.model.promptsError != nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "not json")
+    }
+
     // MARK: "/" commands
 
     @Test func changingTheModelCarriesOnTheConversationWithIt() async throws {

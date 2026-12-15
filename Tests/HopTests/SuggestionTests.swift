@@ -47,6 +47,144 @@ import Testing
         }
     }
 
+    private func withHidden(_ keys: [String], _ body: () throws -> Void) rethrows {
+        let defaults = UserDefaults.standard
+        let saved = defaults.stringArray(forKey: HiddenCommands.defaultsKey)
+        defer { defaults.set(saved, forKey: HiddenCommands.defaultsKey) }
+        HiddenCommands(keys).save()
+        try body()
+    }
+
+    @Test func hidingACommandMovesItBelowTheAppsAndTypingStillFindsIt() throws {
+        try withPins([]) {
+            try withHidden([]) {
+                let model = LauncherModel()
+                model.refresh()
+                let index = try #require(model.rows.firstIndex { $0.id == "cmd:Quiz Me" })
+                model.showActions(at: index)
+                #expect(!model.selectedActions.contains { $0.title == "Show in Commands" })
+                let hide = try #require(model.selectedActions.firstIndex { $0.title == "Hide from Commands" })
+                model.performAction(at: hide)
+                #expect(HiddenCommands.load().keys == ["cmd:Quiz Me"])
+                #expect(model.selection == index && model.selectedRow?.id != "cmd:Quiz Me")  // (the next one along)
+                #expect(model.rows.compactMap(\.section) == ["Commands", "Apps", "Hidden Commands"])
+                let hidden = try #require(model.rows.firstIndex { $0.id == "cmd:Quiz Me" })
+                #expect(model.rows[hidden].section == "Hidden Commands" && hidden == model.rows.count - 1)
+                #expect(Set(model.rows.map(\.id)).count == model.rows.count)
+                model.query = "quiz me"
+                #expect(model.rows.first?.id == "cmd:Quiz Me")
+                // And back
+                model.query = ""
+                model.showActions(at: hidden)
+                let show = try #require(model.selectedActions.firstIndex { $0.title == "Show in Commands" })
+                model.performAction(at: show)
+                #expect(HiddenCommands.load().keys.isEmpty && !model.rows.contains { $0.section == "Hidden Commands" })
+                // Pinned, it's only among the pins
+                Pins(["cmd:Quiz Me"]).save()
+                HiddenCommands(["cmd:Quiz Me"]).save()
+                model.refresh()
+                #expect(model.rows.filter { $0.id == "cmd:Quiz Me" }.map(\.section) == ["Pinned"])
+                #expect(!model.rows.contains { $0.section == "Hidden Commands" })
+            }
+        }
+    }
+
+    @Test func aCommandThatTakesTextOpensItsOwnPage() throws {
+        let model = LauncherModel()
+        model.refresh()
+        model.selection = try #require(model.rows.firstIndex { $0.id == "cmd:Check Site" })
+        model.performSelected()
+        let page = try #require({ if case .command(let page) = model.mode { page } else { nil } }())
+        #expect(page.name == "Check Site" && model.mode.title == "Check Site" && model.query.isEmpty)
+        #expect(model.placeholder.hasPrefix("A site"))
+        #expect(model.rows.map(\.id) == ["page-prompt"])  // (what to type, and nothing else)
+        model.query = "example.com"
+        #expect(model.rows.map(\.id) == ["checkup:example.com"])
+        model.escape()
+        model.escape()
+        #expect(model.mode == .search)
+        // Focus Timer's page starts the timer from what's typed there.
+        model.enter(.command(try #require(model.commands.first { $0.name == "Focus Timer" }?.page)))
+        model.query = "45m calc"
+        #expect(model.rows.first?.id == "focus-start" && model.rows.count == 1)
+        // Its word typed in the search offers the page.
+        model.enter(.search)
+        model.query = "check "
+        #expect(model.rows.first?.id == "waiting:Check Site" && !model.rows.contains { $0.id == "cmd:Check Site" })
+        model.performSelected()
+        #expect(model.mode.title == "Check Site")
+        // Typed in full in the search, it still runs straight away.
+        model.enter(.search)
+        model.query = "check example.com"
+        #expect(model.rows.first?.id == "checkup:example.com")
+    }
+
+    private func withFocusApps(_ kept: FocusApps, _ body: () throws -> Void) rethrows {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: FocusApps.defaultsKey)
+        defer { defaults.set(saved, forKey: FocusApps.defaultsKey) }
+        kept.save()
+        try body()
+    }
+
+    @Test func aFocusSessionLeadsWithWhatIsKeptForIt() throws {
+        try withPins(["cmd:Ports", "cmd:Snippets"]) {
+            try withFocusApps(FocusApps([.init(name: "calc", keys: ["cmd:Ask Claude", "cmd:Ports"])])) {
+                let model = LauncherModel()
+                model.refresh()
+                #expect(!model.rows.contains { $0.section?.hasPrefix("Focus") == true })
+                model.focusStatus = { (FocusSession(label: "calc", space: nil), 600) }
+                model.refresh()
+                let start = try #require(model.rows.firstIndex { $0.section == "Focus on Calc" })
+                #expect(model.rows[start..<(start + 3)].map(\.id) == ["cmd:Ask Claude", "cmd:Ports", "cmd:Snippets"])
+                #expect(model.rows[start + 2].section == "Pinned" && Set(model.rows.map(\.id)).count == model.rows.count)
+                #expect(!model.suggestions(Habits(), at: Moment()).keys.contains("cmd:Ask Claude"))
+            }
+        }
+    }
+
+    @Test func pinningForASessionFromTheActionList() throws {
+        try withPins([]) {
+            try withFocusApps(FocusApps()) {
+                let model = LauncherModel()
+                model.refresh()
+                model.showActions(at: try #require(model.rows.firstIndex { $0.id == "cmd:Ports" }))
+                #expect(!model.selectedActions.contains { $0.title.contains("Sessions") }) // only during one
+                model.closeActions()
+                model.focusStatus = { (FocusSession(label: "calc", space: nil), 600) }
+                model.refresh()
+                for (title, left) in [("Pin for Calc Sessions", ["cmd:Ports"]), ("Unpin from Calc Sessions", [])] {
+                    model.showActions(at: try #require(model.rows.firstIndex { $0.id == "cmd:Ports" }))
+                    let action = try #require(model.selectedActions.firstIndex { $0.title == title })
+                    model.performAction(at: action)
+                    #expect(model.focusRows().map(\.id) == left)
+                }
+            }
+        }
+    }
+
+    @Test func aSessionStartedInEclipseCounts() {
+        let before = Integrations.detected
+        defer { Integrations.pretend(before) }
+        let model = LauncherModel()
+        func eclipse(until: TimeInterval) -> Eclipse.Session {
+            var session = Eclipse.Session(spaces: [], tabs: [], history: [])
+            session.focus = .init(until: .now.addingTimeInterval(until), space: "School")
+            return session
+        }
+        Integrations.pretend([.eclipse])
+        model.eclipse = eclipse(until: 60)
+        #expect(model.focusSession == FocusSession(label: nil, space: "School"))
+        model.focusStatus = { (FocusSession(label: "calc", space: nil), 600) } // Hop's own wins
+        #expect(model.focusSession?.label == "calc")
+        model.focusStatus = { nil }
+        model.eclipse = eclipse(until: -1) // over
+        #expect(model.focusSession == nil)
+        model.eclipse = eclipse(until: 60)
+        Integrations.pretend([]) // not installed
+        #expect(model.focusSession == nil)
+    }
+
     @Test func rightClickOpensThatRowsActions() {
         withPins([]) {
             let model = LauncherModel()

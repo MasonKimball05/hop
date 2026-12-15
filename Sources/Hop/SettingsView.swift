@@ -25,6 +25,8 @@ final class SettingsModel {
     var forgetHabits: () -> Void = {}
     /// What can go in a related group, and how far each clue is trusted (nil until
     /// there's something learned).
+    /// nil until something's been used in a focus session.
+    var focusTrust: () -> Double? = { nil }
     var relatable: () -> (apps: [Relatable], commands: [Relatable]) = { ([], []) }
     var trust: () -> [Clue: Double]? = { nil }
 
@@ -173,6 +175,7 @@ struct SettingsView: View {
     let eclipseUpdates: Binding<Bool>
 
     @AppStorage("focusSpace") private var focusSpace = Eclipse.focusSpaceFromLabel
+    @AppStorage(EclipseControl.blockSitesKey) private var focusBlocksSites = true
     @State private var eclipseSpaces: [String] = []
     @AppStorage(AskModel.modelKey) private var model = ""
     @AppStorage(AskModel.effortKey) private var effort = ""
@@ -329,6 +332,7 @@ struct SettingsView: View {
                 LauncherSettings(settings: settings)
                 SuggestionSettings(settings: settings)
                 RelatedSettings(settings: settings)
+                FocusSettings(settings: settings)
                 Section("Projects") {
                     LabeledContent("Folder") {
                         HStack {
@@ -413,6 +417,8 @@ struct SettingsView: View {
                     }
                 }
 
+                PromptSettings(ask: ask)
+
                 Section("Study notes") {
                     Toggle("Take notes: add each answer to today\u{2019}s file", isOn: $ask.isTakingNotes)
                     LabeledContent("Folder") {
@@ -444,6 +450,9 @@ struct SettingsView: View {
                             Text("Never").tag(Eclipse.focusSpaceNever)
                             if !eclipseSpaces.isEmpty { Divider() }
                             ForEach(eclipseSpaces, id: \.self) { name in Text(name).tag(name) }
+                        }
+                        if EclipseControl.canFocus {
+                            Toggle("Keep distracting sites away in Eclipse during focus sessions", isOn: $focusBlocksSites)
                         }
                         Text("Only while Eclipse is open; it goes back to your Space when the session ends.")
                             .font(.system(size: 11))

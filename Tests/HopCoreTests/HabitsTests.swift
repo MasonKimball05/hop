@@ -76,7 +76,7 @@ import Testing
         habits.used(Self.mail, at: Self.at(0, 10, 2), calendar: Self.utc)
         let data = try JSONEncoder().encode(habits)
         let saved = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(saved.keys) == ["times", "together", "trust", "fadedAt"])
+        #expect(Set(saved.keys) == ["times", "together", "trust", "focused", "focusTrust", "fadedAt"])
         let back = try JSONDecoder().decode(Habits.self, from: data)
         #expect(back.times == habits.times && back.together == habits.together && back.trust == habits.trust)
         #expect(back.recent(at: Self.at(0, 10, 3)).isEmpty)
