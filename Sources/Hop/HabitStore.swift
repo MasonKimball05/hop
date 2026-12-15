@@ -12,6 +12,8 @@ final class HabitStore {
     private(set) var habits: Habits
     /// The launcher's key for an app's bundle, or nil for one it doesn't list.
     var appKey: (URL) -> String? = { _ in nil }
+    /// The focus session going on, if there is one.
+    var focus: () -> FocusSession? = { nil }
 
     private let file: URL
     private var settling: Task<Void, Never>?
@@ -41,7 +43,7 @@ final class HabitStore {
         settling = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled, Self.isOn, let self else { return }
-            habits.used(key, at: .now)
+            habits.used(key, at: .now, focus: focus()?.name)
             saveSoon()
         }
     }
@@ -49,7 +51,7 @@ final class HabitStore {
     /// Something was chosen in the launcher or the menu.
     func chose(_ key: String) {
         guard Self.isOn else { return }
-        habits.chose(key, with: Self.frontKey(appKey), at: .now)
+        habits.chose(key, with: Self.frontKey(appKey), at: .now, focus: focus()?.name)
         saveSoon()
     }
 
@@ -57,7 +59,7 @@ final class HabitStore {
     func moment() -> Moment {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         return Moment(front: Self.frontKey(appKey), recent: habits.recent(at: .now),
-                      running: running.compactMap { $0.bundleURL.flatMap(appKey) })
+                      running: running.compactMap { $0.bundleURL.flatMap(appKey) }, focus: focus()?.name)
     }
 
     func forget() {

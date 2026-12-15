@@ -46,6 +46,23 @@ public enum ClaudeCLI {
         theirs.
         """
 
+    /// In place of "you have no tools" while searching the web is on. Searching is the only
+    /// tool: without one that opens pages, a page can't have Claude send what it's seen to
+    /// an address of its choosing.
+    static let webPrompt = """
+        You can't click or type for them. You can search the web with WebSearch, your only \
+        tool: use it when the answer depends on something recent or that you're unsure of, \
+        not for what's already on their screen. Never put anything private from their screen \
+        or this conversation (names, messages, account details) in a search. When you've \
+        searched, finish with the pages you used, as Markdown links.
+        """
+    private static let noToolsPrompt = "You can't click or type for them, and you have no tools, so don't offer to run anything."
+
+    static func systemPrompt(tutor: Bool, web: Bool) -> String {
+        let base = web ? systemPrompt.replacingOccurrences(of: noToolsPrompt, with: webPrompt) : systemPrompt
+        return tutor ? base + "\n\n" + tutorPrompt : base
+    }
+
     /// What Ask Claude leaves out of the user's own Claude Code setup. Their sign-in and
     /// default model still apply, which is why this doesn't skip their settings entirely.
     /// - Auto-memory: Hop keeps the conversation itself, and "remember this" would make
@@ -66,20 +83,22 @@ public enum ClaudeCLI {
         """
     }
 
-    /// Arguments for one turn. `--tools ""` keeps it advice-only (it can't run commands
+    /// Arguments for one turn, or a conversation's. `web` lets it search the web, and do
+    /// nothing else. `--tools ""` keeps it advice-only (it can't run commands
     /// or touch files) and `--strict-mcp-config` skips starting MCP servers, which is
     /// most of the CLI's startup time. The system prompt is sent every turn, so tutor
     /// mode can change partway through a conversation.
     /// `persist: false` is for one-off requests (reading due dates) that shouldn't be
     /// saved as a conversation.
-    public static func arguments(resuming sessionID: String?, model: String?, effort: String? = nil, tutor: Bool = false, persist: Bool = true) -> [String] {
+    public static func arguments(resuming sessionID: String?, model: String?, effort: String? = nil, tutor: Bool = false, web: Bool = false, persist: Bool = true) -> [String] {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages",
-                    "--tools", "", "--strict-mcp-config",
+                    "--tools", web ? "WebSearch" : "", "--strict-mcp-config",
                     "--settings", settings,
                     // In place of Claude Code's own, which is about software engineering and
                     // made some models turn down other questions.
-                    "--system-prompt", tutor ? systemPrompt + "\n\n" + tutorPrompt : systemPrompt]
+                    "--system-prompt", systemPrompt(tutor: tutor, web: web)]
+        if web { args += ["--allowed-tools", "WebSearch"] }
         if let model, !model.isEmpty { args += ["--model", model] }
         if let effort, !effort.isEmpty { args += ["--effort", effort] }
         if !persist { args.append("--no-session-persistence") }
@@ -105,6 +124,8 @@ public enum ClaudeCLI {
     public enum Event: Equatable, Sendable {
         /// The session to `--resume` for a follow-up.
         case started(sessionID: String)
+        /// It's looking something up on the web.
+        case searching
         /// A piece of the answer as it's written.
         case textDelta(String)
         /// A whole assistant message, which repeats the deltas before it.
@@ -124,7 +145,10 @@ public enum ClaudeCLI {
             guard json["subtype"] as? String == "init", let id = json["session_id"] as? String else { return nil }
             return .started(sessionID: id)
         case "stream_event":
-            guard let event = json["event"] as? [String: Any], event["type"] as? String == "content_block_delta",
+            guard let event = json["event"] as? [String: Any] else { return nil }
+            if event["type"] as? String == "content_block_start", let block = event["content_block"] as? [String: Any],
+               block["type"] as? String == "tool_use", block["name"] as? String == "WebSearch" { return .searching }
+            guard event["type"] as? String == "content_block_delta",
                   let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
                   let text = delta["text"] as? String else { return nil }
             return .textDelta(text)

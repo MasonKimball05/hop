@@ -16,11 +16,17 @@ extension LauncherModel {
         var available = Set(apps.map { "app:" + $0.url.path } + commands.map { "cmd:" + $0.name }
             + SystemCommand.all.map { "sys:" + $0.name } + ExtensionStore.commands.map { "ext:" + $0.id })
         available.subtract(Pins.load().keys) // those lead already
+        if let focusSession { available.subtract(FocusApps.load().keys(for: focusSession)) }
         if isWatchingErrors() { available.remove("cmd:" + Self.watchErrorsCommand) }
         return Suggestions(habits: habits, usage: usage, moment: moment, related: related, workflows: workflows, available: available)
     }
 
-    /// The pinned and suggested rows, with their headings.
+    /// What's kept for the focus session going on, if there is one.
+    func focusRows() -> [Row] {
+        focusSession.map { rows(forKeys: FocusApps.load().keys(for: $0)) } ?? []
+    }
+
+    /// The focus session's, pinned and suggested rows, with their headings.
     func leadingRows() -> [Row] {
         func section(_ title: String, _ rows: [Row]) -> [Row] {
             var rows = rows
@@ -28,10 +34,13 @@ extension LauncherModel {
             return rows
         }
         // One pinned since the launcher opened is only among the pins.
-        let pinned = pinnedRows(), pins = Set(pinned.map(\.id))
+        let focus = focusRows(), session = Set(focus.map(\.id))
+        let pinned = pinnedRows().filter { !session.contains($0.id) }, pins = session.union(pinned.map(\.id))
         let with = suggestions.with.flatMap { rows(forKeys: [$0]).first?.title }
-        return section("Pinned", pinned)
-            + section(with.map { "Suggested with \($0)" } ?? "Suggested", rows(forKeys: suggestions.keys.filter { !pins.contains($0) }))
+        let suggested = suggestions.fromFocus ? "Suggested for this session" : with.map { "Suggested with \($0)" } ?? "Suggested"
+        return section(focusSession?.title ?? "Focus", focus)
+            + section("Pinned", pinned)
+            + section(suggested, rows(forKeys: suggestions.keys.filter { !pins.contains($0) }))
     }
 
     /// What can go in a related group: apps, and Hop's commands.

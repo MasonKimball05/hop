@@ -28,6 +28,8 @@ final class AskModel {
         var symbol: String?
         /// What was typed, for ↑ and study notes, when `text` shows more or less than that.
         var question: String?
+        /// Asked with searching the web on.
+        var web: Bool?
     }
 
     private(set) var messages: [Message] = []
@@ -45,6 +47,15 @@ final class AskModel {
     @ObservationIgnored var recalled: (index: Int, text: String)?
     /// Send a screenshot with each question. Off for follow-ups that don't need one.
     var includeScreen = true
+    /// Claude can search the web, for this chat: off again with the next one, since it uses
+    /// more of the plan. Only what's typed goes with it, never watching or the error helper.
+    var isWebOn = false
+    /// It's looking something up right now.
+    private(set) var isSearching = false
+    /// The user's own "/" commands, as saved; `AskPrompts.usable` are the ones that work.
+    var prompts: [AskPrompt] = []
+    /// What's wrong with their file, if it couldn't be read.
+    var promptsError: String?
     private(set) var isRunning = false
     private(set) var isWatching = false { didSet { statusChanged() } }
     /// Claude answered (or something went wrong) while the window was hidden. The menu
@@ -141,6 +152,8 @@ final class AskModel {
         var folder = ConfigFile.folder.appending(path: "Ask")
         /// nil: found the usual way (Settings, then the usual install places).
         var claude: URL?
+        /// Where the user's own "/" commands are kept.
+        var promptsFolder = ConfigFile.folder
         /// Where the model and effort are kept.
         var defaults = UserDefaults.standard
         var capture: @MainActor (ScreenCapture.Scope) async throws -> ScreenCapture.Shot = { try await ScreenCapture.capture($0) }
@@ -160,14 +173,19 @@ final class AskModel {
         if !isRunning && !isWatching && !isFresh { newChat() }
         hasUnseenReply = false
         focusCount += 1
+        loadPrompts()
         warmUp()
         if let findNeed { Task { need = await findNeed() } }
     }
 
-    func send(_ text: String? = nil) {
+    /// `web` searches the web for this one, whether or not it's on for the chat.
+    func send(_ text: String? = nil, web: Bool = false) {
         var question = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
-        switch SlashCommand.parse(question) {
+        /// What goes to Claude, when that's more than what was typed.
+        var expanded: String?
+        switch parse(question) {
         case .command(let command, let argument): return run(command, argument)
+        case .prompt(let prompt, let argument): expanded = prompt.expanded(argument)
         // Left in the field to fix.
         case .unknown(let name): return fail("Hop doesn\u{2019}t have a /\(name) command. Type / to see them all.")
         case nil: break
@@ -180,10 +198,10 @@ final class AskModel {
         if let file = attachedText {
             // The file is the context, so no screenshot with it.
             attachedText = nil
-            return ask(ClaudeCLI.attachmentPrompt(name: file.name, text: file.text, question: question),
-                       showing: question + "\n\u{1F4CE} " + file.name, question: question, withScreen: false)
+            return ask(ClaudeCLI.attachmentPrompt(name: file.name, text: file.text, question: expanded ?? question),
+                       showing: question + "\n\u{1F4CE} " + file.name, question: question, withScreen: false, web: web || isWebOn)
         }
-        ask(question, showing: question, question: question, withScreen: includeScreen || isWatching)
+        ask(expanded ?? question, showing: question, question: question, withScreen: includeScreen || isWatching, web: web || isWebOn)
     }
 
     /// Attaches an image (an area of the screen, or a dropped picture) to the next question.
@@ -276,13 +294,13 @@ final class AskModel {
     /// `model` answers just this one, in place of the one in use. Without
     /// `usingArea`, an attached area waits for the next question.
     func ask(_ prompt: String, showing shown: String, question: String? = nil, withScreen: Bool,
-             usingArea: Bool = true, shot given: ScreenCapture.Shot? = nil, model: String? = nil,
+             usingArea: Bool = true, shot given: ScreenCapture.Shot? = nil, model: String? = nil, web: Bool = false,
              onAnswer: ((String) -> Void)? = nil) {
         isRunning = true
         stopped = false
         // The turn belongs to this conversation even if New Chat comes during the capture.
         let chat = self.chat
-        let message = Message(role: .user, text: shown, question: question)
+        let message = Message(role: .user, text: shown, question: question, web: web ? true : nil)
         messages.append(message)
         let attached = given ?? (usingArea ? area : nil)
         if given == nil, usingArea { area = nil }
@@ -297,7 +315,7 @@ final class AskModel {
                     return fail(error.localizedDescription)
                 }
             }
-            await run(prompt, shot: shot, after: message.id, onAnswer: onAnswer, chat: chat, model: model)
+            await run(prompt, shot: shot, after: message.id, onAnswer: onAnswer, chat: chat, model: model, web: web)
         }
     }
 
@@ -338,6 +356,7 @@ final class AskModel {
     private func leaveConversation() {
         chat += 1
         isRunning = false
+        isSearching = false
         answering = nil
         watchTurn = false
         session?.terminate()
@@ -352,6 +371,7 @@ final class AskModel {
         conversationID = UUID()
         started = .now
         messages = []
+        isWebOn = false
         sessionID = nil
         draft = ""
         try? FileManager.default.removeItem(at: savedFile)
@@ -719,7 +739,7 @@ final class AskModel {
     /// Saves this conversation to the history (replacing its earlier copy, if it was
     /// reopened). Conversations with nothing asked aren't kept.
     private func archiveConversation() {
-        guard let first = messages.first(where: { ($0.role == .user && SlashCommand.parse($0.text) == nil) || $0.role == .watch }) else { return }
+        guard let first = messages.first(where: { ($0.role == .user && !isCommand($0.text)) || $0.role == .watch }) else { return }
         let conversation = ConversationArchive<Message>.Conversation(
             id: conversationID, title: ConversationArchive<Message>.title(from: first.text), started: started,
             updated: lastActivity, sessionID: sessionID, messages: messages)
@@ -746,6 +766,7 @@ final class AskModel {
             started = past.started
             sessionID = past.sessionID
             messages = past.messages
+            isWebOn = false
             save()
         }
         showingHistory = false
@@ -822,13 +843,13 @@ final class AskModel {
 
     /// The conversation's CLI: the running one, or a new one that resumes the
     /// conversation when there's none yet or tutor mode, the model or the effort changed.
-    /// `once` is a model for just this turn.
-    private func conversationProcess(model once: String? = nil) throws(ClaudeProcess.Failure) -> ClaudeProcess {
+    /// `once` is a model for just this turn, and `web` whether it can search the web.
+    private func conversationProcess(model once: String? = nil, web: Bool) throws(ClaudeProcess.Failure) -> ClaudeProcess {
         let model = once ?? self.model
-        if let session, session.isAlive, session.model == model, session.effort == effort, session.tutor == isTutoring { return session }
+        if let session, session.isAlive, session.model == model, session.effort == effort, session.tutor == isTutoring, session.web == web { return session }
         session?.terminate()
-        let started = try ClaudeProcess(arguments: ClaudeCLI.arguments(resuming: sessionID, model: model, effort: effort, tutor: isTutoring),
-                                        model: model, effort: effort, tutor: isTutoring, errorLogName: "last-error.log",
+        let started = try ClaudeProcess(arguments: ClaudeCLI.arguments(resuming: sessionID, model: model, effort: effort, tutor: isTutoring, web: web),
+                                        model: model, effort: effort, tutor: isTutoring, web: web, errorLogName: "last-error.log",
                                         executable: setup.claude, folder: setup.folder)
         session = started
         return started
@@ -838,7 +859,8 @@ final class AskModel {
     /// it doesn't use any Claude usage; only messages do.
     func warmUp() {
         guard !isRunning else { return }
-        _ = try? conversationProcess()
+        // What comes next while watching is most likely a new screen, which goes without.
+        _ = try? conversationProcess(web: isWebOn && !isWatching)
         resetIdleTimer()
     }
 
@@ -860,7 +882,7 @@ final class AskModel {
     /// `chat` is the conversation the turn was queued in (nil: the current one); if
     /// that's no longer the one open, the turn doesn't start.
     private func run(_ prompt: String, shot: ScreenCapture.Shot?, after: UUID, quietIfNothingNew: Bool = false,
-                     onAnswer: ((String) -> Void)? = nil, retried: Bool = false, chat queued: Int? = nil, model: String? = nil) async {
+                     onAnswer: ((String) -> Void)? = nil, retried: Bool = false, chat queued: Int? = nil, model: String? = nil, web: Bool = false) async {
         let chat = queued ?? self.chat
         // Queued in a conversation that's since been left (New Chat while the screenshot
         // was being taken): leaving it already ended this turn.
@@ -868,10 +890,11 @@ final class AskModel {
         defer {
             if self.chat == chat {
                 isRunning = false
+                isSearching = false
                 save()
                 resetIdleTimer()
-                // Back to the usual model, ready for the next question.
-                if model != nil, !stopped { warmUp() }
+                // Back to the usual model and tools, ready for the next question.
+                if model != nil || web != (isWebOn && !isWatching), !stopped { warmUp() }
             }
         }
         if shot != nil { update(after) { $0.withScreen = true } }
@@ -882,7 +905,7 @@ final class AskModel {
 
         let claude: ClaudeProcess
         do {
-            claude = try conversationProcess(model: model)
+            claude = try conversationProcess(model: model, web: web)
         } catch {
             return fail(error.message)
         }
@@ -895,6 +918,12 @@ final class AskModel {
         var reply: UUID?
         var streamed = false
         var finished = false
+        /// It wrote something, then searched: what comes next starts a new paragraph.
+        var searched = false
+        func join(_ text: String) -> String {
+            defer { searched = false }
+            return searched && !answer.isEmpty ? answer + "\n\n" + text : answer + text
+        }
         func show(_ text: String) {
             answer = text
             guard self.chat == chat else { return }
@@ -911,11 +940,16 @@ final class AskModel {
             switch event {
             case .started(let id):
                 sessionID = id
+            case .searching:
+                searched = true
+                isSearching = true
             case .textDelta(let text):
                 streamed = true
-                show(answer + text)
+                isSearching = false
+                show(join(text))
             case .message(let text):
-                if !streamed { show(answer + text) }
+                isSearching = false
+                if !streamed { show(join(text)) }
             case .finished(let id, let result, let isError):
                 finished = true
                 if let id { sessionID = id }
@@ -961,7 +995,7 @@ final class AskModel {
                 .filter { $0.role == .user || $0.role == .claude }
                 .map { (isUser: $0.role == .user, text: $0.text) }
             return await run(ClaudeCLI.continuePrompt(transcript: Array(before), question: prompt), shot: shot, after: after,
-                             quietIfNothingNew: quietIfNothingNew, onAnswer: onAnswer, retried: true, chat: chat, model: model)
+                             quietIfNothingNew: quietIfNothingNew, onAnswer: onAnswer, retried: true, chat: chat, model: model, web: web)
         }
         fail(error)
     }

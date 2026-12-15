@@ -24,7 +24,7 @@ Developer ID team as the running one; a copy without a Developer ID, or one that
 write to its folder, is sent to the release page instead. Check for Updates is in the
 menu bar and the launcher.
 
-**Settings ▸ General ▸ Backup** exports your settings, shortcuts, quicklinks, snippets and
+**Settings ▸ General ▸ Backup** exports your settings, shortcuts, quicklinks, snippets, Ask Claude commands and
 extensions to one `.hopsettings` file for a new Mac (not clipboard history or Claude
 conversations). Importing one says what it replaces and which servers it points Hop
 at, keeps the old files in Application Support, and brings extensions in turned off.
@@ -40,6 +40,9 @@ unexpectedly, it offers to report that the next time it opens.
 - **Pin**: right-click (or ⌘K) ▸ Pin on an app, command, window layout, quicklink, snippet
   or extension command puts it at the top of the launcher and of Hop's menu bar menu. Hold
   ⌥ in the menu to unpin.
+- **Hide commands** you don't use: right-click (or ⌘K) ▸ Hide from Commands moves one out of
+  the list the launcher opens with, to Hidden Commands at the bottom. Typing its name still
+  finds it, and ⌘K ▸ Show in Commands puts it back.
 - **Suggestions**: an empty launcher starts with what you're likely to want, learned from
   which apps you use at what time of day and together. With VS Code in front, that's GitHub
   Desktop, your other editors, Ask Claude and Watch for Coding Errors at first; those guesses
@@ -90,7 +93,10 @@ unexpectedly, it offers to report that the next time it opens.
   - **Archived tabs and notes:** `archive canvas` brings back a tab Eclipse tidied away, in
     its old Space; `note essay` finds your Eclipse notes by their text.
   - **Focus sessions follow your Spaces:** `focus school` (or one Space set in Settings ▸
-    Eclipse) switches Eclipse to that Space, and back when the session ends.
+    Eclipse) switches Eclipse to that Space, and back when the session ends. A group of apps
+    for focus sessions can be named for a Space, and a session started in Eclipse (⌘T ▸
+    *Start Focus Session…*) brings up its apps in Hop too. With an Eclipse that takes Hop's
+    focus commands, a session started in Hop also has Eclipse keep distracting sites away.
   - **News in the menu bar:** when a page Eclipse watches changes, or a Live Folder gets new
     items, the hare turns blue and the menu lists them; click one to open it.
 
@@ -106,6 +112,18 @@ unexpectedly, it offers to report that the next time it opens.
   minutes): counts down next to the hare in the menu bar and, when it ends, chimes and
   logs the time to Daybook's time log. End it early from the menu bar or the launcher
   (logged), or cancel it (not logged). A session carries on if Hop restarts.
+  - **What you need while focusing** leads the launcher and Hop's menu: choose apps and
+    commands in Settings ▸ Launcher ▸ Focus sessions, for every session or ones with a name
+    (`calc` is for `focus calc` and `focus calc homework`). During a session, ⌘K ▸ *Pin for
+    Calc Sessions* adds a result. Suggestions learn what you use in sessions as well.
+    Tick *Open these apps when the session starts* and a group's apps open by themselves,
+    behind what you're using.
+  - **Breaks**: when a session runs out, Hop offers a 5-minute break, 10 more minutes, or
+    the same again, and when the break's over, to go back to it. `break` or `break 10`
+    starts one any time. Breaks aren't logged.
+  - **Focus Time** (in the launcher) adds up what you've focused on today, this week and
+    last week. It counts sessions of 5 minutes or more that Hop timed, with or without
+    Daybook, and keeps them for a year in a file on this Mac. ⌘⌫ removes one.
 - **Today's brief** (in the launcher or the menu bar): this morning's Daybook brief in
   a floating window, read from the `brief.md` the morning brief task writes.
 - **Past conversations** (the clock in Ask Claude, ⌘Y): every conversation is kept when
@@ -301,6 +319,7 @@ closes the list.
 | Command | What it does |
 | --- | --- |
 | `/model`, `/effort` | Change which Claude answers, or how hard it thinks, from the next question on (kept, as in Settings). `/model` also takes a full model name |
+| `/web` | `/web what's new in Swift` searches the web for that question. `/web` on its own turns it on until you turn it off or start a new chat |
 | `/retry` | Answer the last question again, with any model |
 | `/usage` (or `/cost`), `/context` | How much of your plan you've used; how full this chat's memory is. Free: Claude Code answers these itself |
 | `/compact` | Summarize the chat so far to free up room. Uses Claude; add what to keep, like `/compact keep the formulas`. Not on Haiku, which tends to lose the conversation doing it |
@@ -308,6 +327,15 @@ closes the list.
 | `/copy`, `/export` | Copy the last answer, or the whole conversation as Markdown |
 | `/tutor`, `/watch`, `/screen`, `/notes`, `/guide`, `/quiz` | The same as the buttons and the note menu |
 | `/config`, `/help` | Hop's settings; every command |
+
+**Your own commands**: Settings ▸ Ask Claude ▸ Your / commands holds prompts you use
+often. `/flashcards` and `/explain-simply` are there to begin with. What you type after
+the name goes at the end of the prompt, or where it says `{input}`.
+
+**Searching the web** is off unless you ask for it, as it uses more of your plan. Searching
+is all Claude can do then: it can't open pages or run anything. It's told to keep private
+things out of its searches, but what it searches for does leave your Mac. Watching the
+screen, the error helper and the other buttons never search.
 
 Claude Code's other commands are for working on code with tools, which Ask Claude
 doesn't have, so they aren't offered.
@@ -467,4 +495,5 @@ defaults write com.masonkimball.Hop integrationsHidden -bool YES
 ```
 
 Bookmarks, search keywords and snippets live in `~/Library/Application Support/Hop/`
-as `quicklinks.json` and `snippets.json`.
+as `quicklinks.json` and `snippets.json`, and your Ask Claude commands as
+`ask-commands.json`.

@@ -14,8 +14,10 @@ extension LauncherModel {
         Task {
             let session = await Task.detached { (try? Data(contentsOf: file)).flatMap(Eclipse.session(from:)) }.value
             guard let session else { return }
+            let before = focusSession
             eclipse = session
-            if mode == .search { refreshKeepingSelection() }
+            if focusSession != before { updateSuggestions() }
+            if mode.isSearch { refreshKeepingSelection() }
         }
     }
 
@@ -23,6 +25,13 @@ extension LauncherModel {
     /// focus started from a hop:// link).
     var eclipseSession: Eclipse.Session? {
         eclipse ?? (try? Data(contentsOf: Eclipse.folder.appending(path: "session.json"))).flatMap(Eclipse.session(from:))
+    }
+
+    /// The focus session going on: Hop's timer, or else one started in Eclipse.
+    var focusSession: FocusSession? {
+        if let running = focusStatus() { return running.session }
+        guard Integrations.isOn(.eclipse), let focus = eclipse?.focus, focus.until > .now else { return nil }
+        return FocusSession(label: nil, space: focus.space)
     }
 
     /// The Space a focus session moves Eclipse to, and the one to return to; nil when
@@ -77,7 +86,7 @@ extension LauncherModel {
 
     /// Starts (or stops) the search of page text when the query is "page …".
     func searchPagesIfAsked() {
-        guard mode == .search, eclipse != nil, let text = Eclipse.pageQuery(query) else {
+        guard mode.isSearch, eclipse != nil, let text = Eclipse.pageQuery(searchText) else {
             pageQuery = nil
             pageHits = []
             return

@@ -27,9 +27,12 @@ public struct Moment: Sendable {
     public var front: String?
     public var recent: [String]
     public var running: [String]
+    /// The name of the focus session going on ("" for one without), or nil.
+    public var focus: String?
 
-    public init(date: Date = .now, front: String? = nil, recent: [String] = [], running: [String] = []) {
+    public init(date: Date = .now, front: String? = nil, recent: [String] = [], running: [String] = [], focus: String? = nil) {
         self.date = date
+        self.focus = focus
         self.front = front
         self.recent = recent.filter { $0 != front }
         self.running = running.filter { $0 != front }
@@ -43,6 +46,8 @@ struct Prediction {
     /// Made-up observations standing in until there are enough real ones.
     private(set) var pretend: [Clue: [String: Double]] = [:]
     private let sums: [Clue: Double]
+    /// What's used in focus sessions like the one going on; nil outside one.
+    let session: [String: Double]?
 
     /// How many observations the fallback is worth: a clue with this many of its own
     /// relies on them and on the fallback equally.
@@ -55,6 +60,7 @@ struct Prediction {
         counts = [.time: Dictionary(uniqueKeysWithValues: time), .front: moment.front.flatMap { habits.together[$0] } ?? [:],
                   .recent: recent, .overall: habits.totals]
         self.pretend = pretend
+        session = moment.focus.map(habits.during)
         sums = counts.merging(pretend) { $0.merging($1, uniquingKeysWith: +) }.mapValues { $0.values.reduce(0, +) }
     }
 
@@ -69,6 +75,20 @@ struct Prediction {
         })
     }
 
+    /// The chance going by what's used in focus sessions, smoothed the same way.
+    func focusChance(of key: String) -> Double {
+        let overall = chances(of: key)[.overall] ?? 0
+        return ((session?[key] ?? 0) + Self.caution * overall) / ((session ?? [:]).values.reduce(0, +) + Self.caution)
+    }
+
+    /// All the clues mixed by how far each is trusted, and in a focus session, that mix
+    /// with what's used in sessions.
+    func chance(of key: String, trusting habits: Habits) -> Double {
+        let each = chances(of: key)
+        let mixed = Clue.allCases.reduce(0) { $0 + (habits.trust[$1] ?? 0) * (each[$1] ?? 0) }
+        return session == nil ? mixed : (1 - habits.focusTrust) * mixed + habits.focusTrust * focusChance(of: key)
+    }
+
     /// A clue's own part of that chance, leaving out the overall share it falls back on.
     func ownChance(_ clue: Clue, of key: String) -> Double {
         ((counts[clue]?[key] ?? 0) + (pretend[clue]?[key] ?? 0)) / ((sums[clue] ?? 0) + Self.caution)
@@ -81,6 +101,8 @@ public struct Suggestions: Equatable, Sendable {
     public var keys: [String] = []
     /// The app they go with, when that rather than the time of day brought them up.
     public var with: String?
+    /// What's used in focus sessions did the most to bring them up.
+    public var fromFocus = false
     /// Extra weight for these results in a typed search, small enough that a better
     /// match by name still wins.
     public var boosts: [String: Int] = [:]
@@ -123,14 +145,14 @@ public struct Suggestions: Equatable, Sendable {
 
         let prediction = Prediction(habits: habits, moment: moment, pretend: pretend, calendar: calendar)
         let candidates = Set(prediction.counts.values.flatMap(\.keys)).union(pretend.values.flatMap(\.keys)).union(usage.counts.keys)
+            .union((prediction.session ?? [:]).keys)
             .intersection(available).subtracting(moment.front.map { [$0] } ?? [])
         var chances: [String: Double] = [:]
         for key in candidates {
             let guessed = (pretend[.front]?[key] ?? 0) + (pretend[.recent]?[key] ?? 0) > 0
-            let seen = max(prediction.counts[.overall]?[key] ?? 0, prediction.counts[.front]?[key] ?? 0, Double(usage.counts[key] ?? 0))
+            let seen = max(prediction.counts[.overall]?[key] ?? 0, prediction.counts[.front]?[key] ?? 0, prediction.session?[key] ?? 0, Double(usage.counts[key] ?? 0))
             guard guessed || seen >= Self.least else { continue }
-            let each = prediction.chances(of: key)
-            chances[key] = Clue.allCases.reduce(0) { $0 + (habits.trust[$1] ?? 0) * (each[$1] ?? 0) }
+            chances[key] = prediction.chance(of: key, trusting: habits)
         }
         let order = chances.filter { $0.value > 0.01 }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
 
@@ -158,6 +180,12 @@ public struct Suggestions: Equatable, Sendable {
         }
         let parts: [(app: String?, part: Double)] = [(moment.front, part(.front)), (behind?.app ?? moment.recent.first, part(.recent)), (nil, part(.time))]
         with = because ?? parts.max { $0.part < $1.part }.flatMap { $0.part > 0 ? $0.app : nil }
+
+        if because == nil, let session = prediction.session {
+            let own = keys.reduce(0) { $0 + (session[$1] ?? 0) } / (session.values.reduce(0, +) + Prediction.caution)
+            fromFocus = habits.focusTrust * own > (1 - habits.focusTrust) * (parts.map(\.part).max() ?? 0)
+            if fromFocus { with = nil }
+        }
 
         if let most = order.first.flatMap({ chances[$0] }) {
             boosts = Dictionary(uniqueKeysWithValues: order.map { ($0, Int((8 * chances[$0]! / most).rounded())) })

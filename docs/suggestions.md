@@ -59,6 +59,17 @@ other's. 3% is shared out evenly each time, so a clue that was wrong for a while
 If you live by the clock, time of day wins; if you work in pairs of apps, the app in front
 does. Settings ▸ Launcher ▸ Suggestions shows the current trusts.
 
+### In a focus session
+
+During a focus session there's a fifth clue: what you've used in sessions before. Ones with
+the same name count in full and others a quarter, so "calc" knows most about calc and a
+little about focusing. It only has something to say part of the time, so it isn't mixed in
+with the four. It's weighed against them:
+
+    chance = (1 − trust(sessions)) × the four mixed + trust(sessions) × chance(sessions)
+
+and that trust is learned by the same rule, only during sessions. The names of your sessions are kept with the counts, and fade with them.
+
 ## 4. Starting with nothing
 
 A new model knows nothing (the *cold start* problem). So there's a built-in list of which
@@ -74,7 +85,8 @@ overall use, at 5 pretend observations, and gets outweighed rather than removed.
 ## 5. What you say
 
 Related apps (Settings ▸ Launcher) aren't statistics: while one app in a group is open, the
-others come first, up to four, the likeliest first. They never fade.
+others come first, up to four, the likeliest first. They never fade. What you choose for focus
+sessions isn't either: it has its own place above the suggestions, in the order you gave it.
 
 ## 6. Does it work?
 
@@ -93,7 +105,7 @@ simple method (a *baseline*) is how you tell whether a clever one earns its plac
 | `share` in `learnTrust` | how quickly trust can move back |
 | `Suggestions.enough` | when the built-in guesses are gone |
 
-Change one, run `swift test --filter HabitsTests`, and see what breaks.
+Change one, run `swift test --filter HopCoreTests`, and see what breaks.
 
 Worth reading about next: naive Bayes classifiers, mixture of experts, and multi-armed
 bandits (which also try things you haven't picked, to learn more).

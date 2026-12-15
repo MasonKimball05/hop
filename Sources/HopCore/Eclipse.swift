@@ -116,6 +116,14 @@ public enum Eclipse {
         public var archived: [Archived] = []
         public var liveFolders: [LiveFolder] = []
         public var pageWatches: [PageWatch] = []
+        /// Eclipse's own focus session (⌘T ▸ Start Focus Session…), even one that's over.
+        public var focus: EclipseFocus? = nil
+    }
+
+    public struct EclipseFocus: Equatable, Sendable {
+        public let until: Date
+        /// The Space's name.
+        public let space: String?
     }
 
     /// Reads session.json. Lenient: an entry missing a field is skipped, not the file.
@@ -170,6 +178,9 @@ public enum Eclipse {
         session.archived = archived
         session.liveFolders = liveFolders
         session.pageWatches = watches
+        if let focus = settings["focus_session"] as? [String: Any], let until = date(focus["until"]) {
+            session.focus = EclipseFocus(until: until, space: (focus["space"] as? String).flatMap { names[$0] })
+        }
         return session
     }
 
@@ -305,11 +316,15 @@ public enum Eclipse {
     /// school", or "calc in School"), else the Space set for focus sessions, if any.
     public static func focusSpace(label: String?, setting: String, spaces: [Space]) -> String? {
         guard setting != focusSpaceNever else { return nil }
-        if let label = label?.lowercased(),
-           let named = spaces.first(where: { label == $0.name.lowercased() || label.split(separator: " ").contains(Substring($0.name.lowercased())) }) {
-            return named.name
-        }
+        if let label, let named = spaces.first(where: { Focus.mentions($0.name, in: label) }) { return named.name }
         return spaces.first { $0.name == setting }?.name
+    }
+
+    /// The commands in Eclipse's scripting dictionary (Eclipse.sdef in the app) that Hop
+    /// needs to start and end its focus sessions. Versions without them are left alone.
+    public static let startFocusCommand = "StFc", endFocusCommand = "EnFc"
+    public static func canFocus(dictionary: String) -> Bool {
+        [startFocusCommand, endFocusCommand].allSatisfy { dictionary.contains("code=\"Eclp\($0)\"") }
     }
 
     // MARK: Links

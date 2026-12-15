@@ -11,6 +11,19 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.2.0", items: [
+            "Keep apps and commands at hand for focus sessions: choose them in Settings \u{25B8} Launcher \u{25B8} Focus sessions, for every session or just ones called \u{201C}calc\u{201D}, and they lead the launcher and Hop\u{2019}s menu while you focus",
+            "A group\u{2019}s apps can open by themselves when its session starts",
+            "When a session runs out, take a 5-minute break, add 10 minutes or go again. Type \u{201C}break\u{201D} for one any time",
+            "Focus Time adds up what you\u{2019}ve focused on today, this week and last week",
+            "During a session, \u{2318}K on any result pins it for sessions like that one",
+            "Suggestions learn what you use while you focus",
+            "With Eclipse, name a group after a Space; focus sessions you start in Eclipse count too",
+            "Make your own / commands for Ask Claude in Settings \u{25B8} Ask Claude; /flashcards and /explain-simply are there to start",
+            "Type /web and a question to have Claude search the web for it",
+            "Commands that need something typed, like Check Site, Focus Timer and Search Files, open a page of their own that says what to type",
+            "Commands you don\u{2019}t use can go: right-click (or \u{2318}K) \u{25B8} Hide from Commands moves one to the bottom of the launcher, and typing still finds it",
+        ]),
         Entry(version: "1.1.0", items: [
             "Right-click any result for everything it can do, the same list as \u{2318}K",
             "Hop suggests what you\u{2019}re likely to want: it learns which apps you use at what time of day and together. With VS Code in front, that\u{2019}s GitHub Desktop, your other editors, Ask Claude and Watch for Coding Errors to begin with",

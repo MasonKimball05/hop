@@ -131,9 +131,10 @@ import Testing
             #expect(Bindings.load().key(forQuickKey: "c") == "cmd:Search Files")
             #expect(recording == [true, false])                // Hop's shortcuts paused, then back
             #expect(model.mode == .search)
-            // ⌥C now runs it: Search Files fills in "f ".
+            // ⌥C now runs it: Search Files opens its page.
             #expect(model.handleKey(keyCode: 8, modifiers: Shortcut.option, characters: "c"))
-            #expect(model.query == "f ")
+            #expect(model.mode.title == "Search Files")
+            model.enter(.search)
             // ⌥ with a key that has nothing types as usual.
             #expect(!model.handleKey(keyCode: 14, modifiers: Shortcut.option, characters: "e"))
         }
@@ -168,7 +169,7 @@ import Testing
             model.query = "search files"
             let digit = LauncherModel.digitKeys.first { $0.value == index + 1 }!.key
             #expect(model.handleKey(keyCode: digit, modifiers: Shortcut.command, characters: "\(index + 1)"))
-            #expect(model.query == "f ")
+            #expect(model.mode.title == "Search Files")  // (Tab fills its word in; running it opens its page)
         }
     }
 

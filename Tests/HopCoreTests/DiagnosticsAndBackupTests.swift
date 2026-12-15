@@ -283,3 +283,25 @@ import Testing
         #expect(real.first == "Notes")
     }
 }
+
+@Suite struct HiddenCommandsTests {
+    @Test func onlyCommandsHideAndEachOnce() {
+        var hidden = HiddenCommands(["cmd:Quiz Me", "app:/Applications/Safari.app", "cmd:Quiz Me", "ext:Weather/Weather"])
+        #expect(hidden.keys == ["cmd:Quiz Me", "ext:Weather/Weather"])
+        hidden.hide("sys:Left Half")
+        hidden.hide("cmd:Quiz Me")
+        hidden.hide("cmd:Ports")
+        #expect(hidden.keys == ["cmd:Quiz Me", "ext:Weather/Weather", "cmd:Ports"])
+        hidden.show("cmd:Quiz Me")
+        #expect(!hidden.contains("cmd:Quiz Me") && hidden.contains("cmd:Ports"))
+    }
+
+    @Test func savedAndLoaded() throws {
+        let name = "hop-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(HiddenCommands.load(from: defaults).keys.isEmpty)
+        HiddenCommands(["cmd:Ports"]).save(to: defaults)
+        #expect(HiddenCommands.load(from: defaults).keys == ["cmd:Ports"])
+    }
+}
