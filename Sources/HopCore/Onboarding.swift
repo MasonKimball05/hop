@@ -11,6 +11,10 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.3.0", items: [
+            "Download Video: paste a link to a video or a playlist, pick a quality or just the sound, and Hop saves it while you get on with something else. It shows up once yt-dlp is installed (brew install yt-dlp ffmpeg)",
+            "Choose where they\u{2019}re saved in Settings \u{25B8} Launcher \u{25B8} Downloaded videos",
+        ]),
         Entry(version: "1.2.0", items: [
             "Keep apps and commands at hand for focus sessions: choose them in Settings \u{25B8} Launcher \u{25B8} Focus sessions, for every session or just ones called \u{201C}calc\u{201D}, and they lead the launcher and Hop\u{2019}s menu while you focus",
             "A group\u{2019}s apps can open by themselves when its session starts",

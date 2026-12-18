@@ -24,7 +24,8 @@ public struct UsageCounts: Sendable {
 /// Fuzzy-matches named items against a query and orders them best first.
 public enum Ranking {
     /// `extra` adds to a match's score: a little for what's likely wanted now.
-    public static func rank<T>(_ items: [T], query: String, name: (T) -> String, key: (T) -> String,
+    /// `otherNames` are ones an item is found by but never shows, for what people call it.
+    public static func rank<T>(_ items: [T], query: String, name: (T) -> String, otherNames: (T) -> [String] = { _ in [] }, key: (T) -> String,
                                usage: UsageCounts, extra: [String: Int] = [:], limit: Int = 50) -> [T] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
@@ -35,14 +36,15 @@ public enum Ranking {
             }.prefix(limit))
         }
         var scored: [(item: T, score: Int)] = items.compactMap { item in
-            guard let s = FuzzyMatcher.score(trimmed, in: name(item)) else { return nil }
+            let scores = [FuzzyMatcher.score(trimmed, in: name(item))] + otherNames(item).map { otherScore(trimmed, in: $0) }
+            guard let s = scores.compactMap(\.self).max() else { return nil }
             return (item, s + usage.boost(key(item)) + (extra[key(item)] ?? 0))
         }
         // Nothing (or next to nothing) matched: try near misses, for a typo.
         if scored.count < 3 {
             let matched = Set(scored.map { key($0.item) })
             scored += items.compactMap { item in
-                guard !matched.contains(key(item)), let s = FuzzyMatcher.typoScore(trimmed, in: name(item)) else { return nil }
+                guard !matched.contains(key(item)), let s = ([name(item)] + otherNames(item)).compactMap({ FuzzyMatcher.typoScore(trimmed, in: $0) }).max() else { return nil }
                 return (item, s + min(usage.boost(key(item)), 6))
             }
         }
@@ -50,5 +52,15 @@ public enum Ranking {
             .sorted { $0.score != $1.score ? $0.score > $1.score : name($0.item) < name($1.item) }
             .prefix(limit)
             .map(\.item)
+    }
+
+    /// Only for the letters typed in a row (spaces and hyphens aside), not scattered
+    /// through it: an item that turned up for a name it doesn't show would look like a
+    /// mistake. And below the same match in a name that does show.
+    private static func otherScore(_ query: String, in name: String) -> Int? {
+        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let typed = plain(query)
+        guard typed.count >= 2, plain(name).contains(typed) else { return nil }
+        return FuzzyMatcher.score(typed, in: name).map { $0 - 10 }
     }
 }

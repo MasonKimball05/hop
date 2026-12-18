@@ -176,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let session = focus.session, !session.isResting else { return nil }
             return (FocusSession(label: session.label, space: session.space), focus.remaining)
         }
+        model.downloads.finished = { job in Toast.show("Downloaded \u{201C}\(job.video.title.prefix(60))\u{201D}") }
         model.showBrief = { [weak self] in self?.showBrief() }
         model.askAboutPage = { [weak self] in
             self?.showAsk()
@@ -207,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // answering, so a relaunch never cuts anything off.
         Updater.shared.isBusy = { [weak self] in
             NSApp.windows.contains { $0.isVisible && $0.canBecomeKey } || self?.ask.isRunning == true
+                || self?.model.downloads.active.isEmpty == false
         }
         Updater.shared.start()
     }
@@ -219,7 +221,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.habitStore?.save() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.habitStore?.save()
+        model.downloads.stopAll()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let count = model.downloads.active.count
+        guard count > 0 else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "A video is still downloading" : "\(count) videos are still downloading"
+        alert.informativeText = "Quitting Hop stops \(count == 1 ? "it" : "them")."
+        alert.addButton(withTitle: "Keep Downloading")
+        alert.addButton(withTitle: "Quit Anyway")
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
 
     // MARK: Shortcuts
 

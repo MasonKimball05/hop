@@ -184,6 +184,7 @@ struct SettingsView: View {
     @AppStorage("claudePath") private var claudePath = ""
     @AppStorage("notesFolder") private var notesFolder = ""
     @AppStorage("reposFolder") private var reposFolder = ""
+    @AppStorage(VideoDownloader.folderKey) private var videosFolder = ""
     @AppStorage("homebaseURL") private var homebaseURL = ""
     @AppStorage("jobTrackerURL") private var jobTrackerURL = ""
     @AppStorage("shelfURL") private var shelfURL = ""
@@ -348,7 +349,20 @@ struct SettingsView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
-
+                if VideoDownload.tool("yt-dlp") != nil {
+                    Section("Downloaded videos") {
+                        LabeledContent("Folder") {
+                            HStack {
+                                Text(VideoDownloader.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Button("Choose\u{2026}") { videosFolder = choose(directory: true) ?? videosFolder }
+                                if !videosFolder.isEmpty { Button("Use Default") { videosFolder = "" } }
+                            }
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
             case .shortcuts:
