@@ -141,6 +141,7 @@ final class LauncherModel {
             refresh()
             searchFilesIfAsked()
             searchPagesIfAsked()
+            lookUpVideoIfAsked()
             rerunExtensionIfFiltering()
         }
     }
@@ -238,6 +239,10 @@ final class LauncherModel {
     var jobs = JobsState()
     var repoGitHub: [URL: GitHubState] = [:]
     var fileHits: [FileSearch.Hit] = []
+    /// Videos downloading, which carry on with the launcher closed.
+    @ObservationIgnored var downloads = VideoDownloader() { didSet { watchDownloads() } }
+    /// Something changed there while the ⌘K list was open.
+    @ObservationIgnored var downloadsWaiting = false
     var eclipse: Eclipse.Session?
     @ObservationIgnored var eclipseSaved: Date?
     var extensionList = ExtensionListState()
@@ -258,6 +263,11 @@ final class LauncherModel {
         apps = AppIndex.scan()
         loadQuicklinks()
         describeApps()
+        watchDownloads()
+    }
+
+    private func watchDownloads() {
+        downloads.changed = { [weak self] in self?.downloadsChanged() }
     }
 
     var selectedRow: Row? { rows.indices.contains(selection) ? rows[selection] : nil }
@@ -461,6 +471,8 @@ final class LauncherModel {
         var fills: String?
         /// With `fills`: it opens a page of its own, saying this, rather than running.
         var prompt: String?
+        /// Names it's found by but doesn't show.
+        var otherNames: [String] = []
         let run: @MainActor (LauncherModel) -> Void
 
         var page: CommandPage? {
@@ -485,8 +497,13 @@ final class LauncherModel {
     }
 
     var commands: [Command] {
-        allCommands.filter { $0.needs.map(Integrations.isOn) ?? true }
+        allCommands.filter { $0.needs.map(Integrations.isOn) ?? true } + (downloads.isInstalled ? [Self.downloadCommand] : [])
     }
+
+    /// Only with yt-dlp here.
+    private static let downloadCommand = Command(name: downloadPage.name, subtitle: "Save a video, a playlist or just the sound: type \u{201C}download\u{201D} and a link",
+                                                 symbol: downloadPage.symbol, fills: downloadPage.word, prompt: downloadPage.prompt,
+                                                 otherNames: ["YouTube Downloader", "YT Downloader", "Video Downloader", "Save Video", "yt-dlp"]) { $0.enter(.command(downloadPage)) }
 
     private var allCommands: [Command] {
         let daybook = Integrations.isOn(.daybook)
@@ -565,6 +582,10 @@ final class LauncherModel {
             }
         }
 
+        var otherNames: [String] {
+            if case .command(let command) = self { command.otherNames } else { [] }
+        }
+
         var key: String {
             switch self {
             case .app(let app): "app:" + app.url.path
@@ -585,6 +606,8 @@ final class LauncherModel {
         let text = searchText.trimmingCharacters(in: .whitespaces)
         var out: [Row] = []
 
+        if everything, let row = downloadRow(for: text) { out.append(row) }
+        if text.isEmpty, let row = downloadingRow() { out.append(row) }
         if everything, let question = question(in: text) {
             out.append(Row(id: "ask", title: "Ask Claude: \u{201C}\(question)\u{201D}", subtitle: "Sends a screenshot of your screen with the question",
                            icon: .symbol("sparkles", .systemOrange), actionName: "Ask") { [unowned self] in ask(question) })
@@ -671,7 +694,7 @@ final class LauncherModel {
         let listed = commands.map(Candidate.command) + extensionCommands.map(Candidate.extensionCommand)
         let ranked: [Candidate] = empty
             ? listed.filter { !hidden.contains($0.key) } + Ranking.rank(apps.map(Candidate.app), query: "", name: \.name, key: \.key, usage: usage, limit: 40)
-            : Ranking.rank(candidates, query: text, name: \.name, key: \.key, usage: usage, extra: suggestions.boosts, limit: 40)
+            : Ranking.rank(candidates, query: text, name: \.name, otherNames: \.otherNames, key: \.key, usage: usage, extra: suggestions.boosts, limit: 40)
         var found = ranked.map(row(for:))
         if let waiting { found.removeAll { $0.id == "cmd:" + waiting.name } }
         var hiddenRows = empty ? listed.filter { hidden.contains($0.key) }.map(row(for:)) : []
@@ -743,18 +766,18 @@ final class LauncherModel {
         }
     }
 
-    /// The pinned results, in order, as rows ready to run from the menu bar. One whose
-    /// app was removed or whose extension is off is left out, and stays pinned for
-    /// when it's back.
     /// A command's page: its results for what's typed, or what to type.
     private func commandPageRows(_ page: CommandPage) -> [Row] {
-        let found = searchRows(everything: false)
+        let found = page == Self.downloadPage ? downloadPageRows() : searchRows(everything: false)
         guard found.isEmpty else { return found }
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
         return [Row(id: "page-prompt", title: typed ? "Keep typing" : page.prompt, subtitle: typed ? page.prompt : nil,
                     icon: .symbol(page.symbol), actionName: "") { [unowned self] in message = page.prompt }]
     }
 
+    /// The pinned results, in order, as rows ready to run from the menu bar. One whose
+    /// app was removed or whose extension is off is left out, and stays pinned for
+    /// when it's back.
     func pinnedRows() -> [Row] {
         rows(forKeys: Pins.load().keys)
     }

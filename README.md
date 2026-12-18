@@ -37,6 +37,12 @@ unexpectedly, it offers to report that the next time it opens.
 
 - **Find files** (`f syllabus`): by name, anywhere in your home folder, from Spotlight's
   index. Recently used files first; dependency folders (node_modules, vendor, .git…) left out.
+- **Download a video** (`download <link>`, or paste the link): pick a quality or just the
+  sound, and Hop saves it to Downloads (or the folder in Settings ▸ Launcher) with the
+  launcher closed. A playlist downloads whole, two at a time, or pick one from it. It runs
+  your own copy of [yt-dlp](https://github.com/yt-dlp/yt-dlp), so the command shows up once
+  that's installed: `brew install yt-dlp ffmpeg`. If links stop working, `brew upgrade yt-dlp`
+  is usually the fix.
 - **Pin**: right-click (or ⌘K) ▸ Pin on an app, command, window layout, quicklink, snippet
   or extension command puts it at the top of the launcher and of Hop's menu bar menu. Hold
   ⌥ in the menu to unpin.
@@ -241,7 +247,7 @@ zipped app is attached to each run for 14 days. Pushing a version tag publishes 
 release with Hop.app built at that version:
 
 ```bash
-git tag v1.2.0 && git push origin v1.2.0
+git tag v1.3.0 && git push origin v1.3.0
 ```
 
 `make dist` builds the same zip locally.

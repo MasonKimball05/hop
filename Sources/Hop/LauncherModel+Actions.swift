@@ -107,6 +107,10 @@ extension LauncherModel {
 
     func closeActions() {
         actionsShown = false
+        if downloadsWaiting {
+            downloadsWaiting = false
+            downloadsChanged()
+        }
     }
 
     func moveActionSelection(_ delta: Int) {

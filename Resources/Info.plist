@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
+	<string>1.3.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -46,6 +46,9 @@
 	<!-- Shown the first time Toggle Dark Mode or Restart/Shut Down/Log Out runs. -->
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Hop uses System Events to switch dark mode, loginwindow to restart, shut down or log out, and Eclipse to switch to or close a tab, when you ask.</string>
+	<!-- Shown the first time a video is saved there. -->
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Hop saves the videos you download here.</string>
 	<!-- Asking Ask Claude out loud. Recognition runs on the Mac where the language supports it. -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hop listens while you ask Claude a question out loud.</string>
