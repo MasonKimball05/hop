@@ -477,7 +477,7 @@ private struct WelcomeView: View {
     @ViewBuilder private var extras: some View {
         title("Extras", "None of this is needed. Allow what you\u{2019}ll use now, or Hop asks the first time you use it.")
         section("Permissions") {
-            SetupRow(symbol: "mic.fill", color: .pink, title: "Ask out loud",
+            SetupRow(symbol: "mic.fill", color: .pink, title: "Ask out loud and dictate",
                      detail: state.voice == .denied
                         ? "Microphone or Speech Recognition is turned off for Hop in System Settings."
                         : "\(talkHint) Uses the microphone and speech recognition.",

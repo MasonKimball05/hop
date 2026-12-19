@@ -32,12 +32,7 @@ enum Selection {
 
     private static func viaCopy(_ clipboard: ClipboardMonitor) async -> String? {
         let pasteboard = NSPasteboard.general
-        // Everything on the clipboard now, every type, to put back after.
-        let saved = (pasteboard.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
-            return copy
-        }
+        let saved = ClipboardMonitor.contents()
         clipboard.pause()
         defer { clipboard.resume() }
 

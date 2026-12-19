@@ -6,7 +6,7 @@ A small keyboard launcher for macOS, in the spirit of Raycast and Spotlight.
 Press **⌥ Space**, type, press **Return**.
 
 Hop works on its own. It also works with a few other apps and servers (Daybook, Eclipse,
-a shelf library, Job Tracker, homebase, Wort), and each one's commands appear only when it's on
+a shelf library, Job Tracker, homebase, Wort, Sweep), and each one's commands appear only when it's on
 the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
 
 The first time it runs, **Welcome to Hop** goes through four steps: what Ask Claude needs
@@ -43,6 +43,18 @@ unexpectedly, it offers to report that the next time it opens.
   your own copy of [yt-dlp](https://github.com/yt-dlp/yt-dlp), so the command shows up once
   that's installed: `brew install yt-dlp ffmpeg`. If links stop working, `brew upgrade yt-dlp`
   is usually the fix.
+- **Convert a file** (`convert holiday`, or ⌘K ▸ Convert… on any file): videos to MP4, a
+  smaller MP4, GIF or just the sound; sound to M4A, MP3 or WAV; pictures to JPEG, PNG, HEIC or
+  a smaller JPEG. The new file goes next to the original, which is never changed, and it
+  carries on with the launcher closed. Pictures are converted by macOS, without where they
+  were taken; video and sound use your own ffmpeg (`brew install ffmpeg`).
+- **Search Menus** (`menu export`): find and choose anything in the menus of the app you
+  were using. Needs Accessibility, like Paste into App.
+- **Keep Awake** (`awake 2h`): stops the Mac and its screen going to sleep for a while, or
+  until downloads, conversions or a focus session finish. Closing a MacBook's lid still puts
+  it to sleep.
+- **Clean Link** takes the tracking (`utm_…`, `fbclid`, `si`…) out of a link you copied, and
+  **Pick Color** copies any color on screen as HEX, RGB, HSL or SwiftUI.
 - **Pin**: right-click (or ⌘K) ▸ Pin on an app, command, window layout, quicklink, snippet
   or extension command puts it at the top of the launcher and of Hop's menu bar menu. Hold
   ⌥ in the menu to unpin.
@@ -138,13 +150,16 @@ unexpectedly, it offers to report that the next time it opens.
   or the conversation so far, keeps score, and ends with the topics to review.
 - **Ask out loud**: hold **⌃⌥ Space**, talk, and let go to send. Speech is turned into
   text on the Mac.
+- **Dictate** (**⌃⌥ D**): hold it, talk, and let go, and the words are typed where you're
+  typing, in any app; or tap it, and tap again when you're done. Escape gives up. Speech is
+  turned into text on the Mac, and your clipboard is left as it was.
 - **Paste an answer** where you're typing: **Paste into App** under any answer, or
   **⌃⌥ V** for the latest one. Pasted as plain text, without Markdown symbols.
 - **Explain Selection** (**⌃⌥ E**): select text in any app (a paragraph, an error, a
   line of code) and Claude explains it in the Ask Claude window. No screenshot, so it's quick.
 - **Copy Text from Screen** (**⌃⌥ C**): drag a box over anything (a PDF, a slide in a
-  video, an image) and its text goes to the clipboard. Read on the Mac by Vision; nothing
-  is sent anywhere.
+  video, an image) and its text goes to the clipboard, or what a QR code on its own says. Read on the Mac by
+  Vision; nothing is sent anywhere.
 - **Ask About Area** (**⌃⌥ A**): drag a box over part of the screen (an equation, a
   diagram, one question on a busy page) and it's attached to your next Ask Claude question.
 - **Error helper** (menu bar ▸ **Watch for Coding Errors**, off by default): while a
@@ -170,7 +185,8 @@ unexpectedly, it offers to report that the next time it opens.
 - **Ports** (`port 3000`): what's listening, and quit it.
 - **Quicklinks and web search**: `g`, `yt`, `gh`, `w`, `so`, `go`, `pypi`, `mdn`
   keywords, plus bookmarks found by name. Edit them in `quicklinks.json`.
-- **System**: Lock Screen, Sleep, Toggle Dark Mode, Restart/Shut Down/Log Out (macOS
+- **System**: Lock Screen, Sleep, Toggle Dark Mode, Empty Trash (Hop asks first), Eject
+  Disks, Toggle Microphone, Restart/Shut Down/Log Out (macOS
   confirms), and System Settings panes by name.
 - **Window layouts** for the window you were using: Left/Right/Top/Bottom Half, the four
   quarters, thirds and two-thirds, Maximize, Almost Maximize, Center, Move Window to Next
@@ -192,6 +208,8 @@ unexpectedly, it offers to report that the next time it opens.
   - **Homebase** starts, stops and restarts the apps on my desktop.
   - **Wort** (my vocabulary app): on a German or English translation (`de house`),
     ⌘K ▸ **Save to Wort** adds the pair to Wort in the background.
+  - **Sweep** (my cleanup app) shows what its last scan found, by section, and opens it
+    there. Choosing and cleaning are always done in Sweep.
   - **Daybook** ([my calendar app](https://github.com/MasonKimball05/Daybook)) shows today's
     events, tasks due and countdowns; Return on a task checks it off. With nothing typed,
     the next event is at the top. Type `task call mom friday 3pm`, `event coffee thu 2pm`,

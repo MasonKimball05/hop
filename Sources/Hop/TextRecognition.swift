@@ -18,6 +18,17 @@ enum TextRecognition {
         }.value
     }
 
+    /// What the QR codes in an image say.
+    static func codes(in image: CGImage) async -> [String] {
+        await Task.detached {
+            let request = VNDetectBarcodesRequest()
+            request.symbologies = [.qr, .microQR]
+            try? VNImageRequestHandler(cgImage: image).perform([request])
+            var seen = Set<String>()
+            return request.results?.compactMap(\.payloadStringValue).filter { seen.insert($0).inserted } ?? []
+        }.value
+    }
+
     /// Loads Vision's text models in the background. Now and then (after macOS has let
     /// them go) the first read in a process takes 15–30 seconds while they load; done
     /// at launch, that wait never lands on the first watch or Copy Text.

@@ -1,0 +1,223 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Hop
+@testable import HopCore
+
+/// 1.4's commands, with stand-ins for ffmpeg, the clipboard, other apps' menus and
+/// Sweep, and files only in a temporary folder.
+@MainActor
+@Suite(.serialized) final class ToolsTests {
+    let root = FileManager.default.temporaryDirectory.appending(path: "hop-tests-\(UUID().uuidString)")
+
+    init() throws { try FileManager.default.createDirectory(at: root.appending(path: "bin"), withIntermediateDirectories: true) }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func model(ffmpeg: Bool = true) throws -> LauncherModel {
+        let bin = root.appending(path: "bin")
+        let script = #"""
+        #!/bin/sh
+        case "$*" in *-encoders*) echo ' V..... libx264 x'; exit;; esac
+        for last; do :; done
+        case "$*" in *silent*) echo "Stream map '0:a:0' matches no streams." >&2; exit 1;; esac
+        echo half > "${last#file:}"; echo 'out_time_us=5000000'
+        case "$*" in *slow*) exec sleep 30;; esac
+        """#
+        for (name, text) in [("ffmpeg", script), ("ffprobe", "#!/bin/sh\necho 10.0\n")] where ffmpeg {
+            let file = bin.appending(path: name)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        let model = LauncherModel()
+        model.conversions = FileConverter(.init(tools: [bin.path], work: root.appending(path: "work")))
+        model.copiedFile = { nil }
+        model.readClipboard = { nil }
+        model.frontApp = { nil }
+        model.writeClipboard = { _ in }
+        model.sweepFile = root.appending(path: "hop.json")
+        model.sweepTakesLinks = { true }
+        model.refresh()
+        return model
+    }
+
+    private func file(_ name: String) throws -> URL {
+        let url = root.appending(path: name)
+        try Data("x".utf8).write(to: url)
+        return url
+    }
+
+    private func wait(_ what: String, _ done: () -> Bool) async throws {
+        for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(done(), "\(what)")
+    }
+
+    private func names(_ folder: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0 != "bin" && $0 != "work" }.sorted()
+    }
+
+    // MARK: Convert
+
+    @Test func convertsNextToTheOriginalAndReplacesNothing() async throws {
+        let model = try model(), movie = try file("Trip.mov")
+        _ = try file("Trip.mp4")
+        model.enter(.convert(movie))
+        #expect(model.rows.map(\.title).first == "MP4 Video" && model.rows.count == 5)
+        model.performSelected()
+        #expect(model.mode == .command(LauncherModel.convertPage))
+        try await wait("the file") { model.conversions.active.isEmpty }
+        #expect(names(root) == ["Trip 2.mp4", "Trip.mov", "Trip.mp4"])
+        #expect(try String(contentsOf: root.appending(path: "Trip.mp4"), encoding: .utf8) == "x")
+        #expect(model.rows.first { $0.id.hasPrefix("conversion:") }?.title == "Trip 2.mp4")
+        #expect(names(root.appending(path: "work")).isEmpty)
+    }
+
+    @Test func cancellingStopsItAndTheNextStarts() async throws {
+        let model = try model(), slow = try file("slow.mov"), next = try file("next.mov")
+        model.conversions.convert(slow, as: .mp3)
+        model.conversions.convert(next, as: .mp3)
+        try await wait("halfway") { model.conversions.jobs.last?.state == .running(percent: 50) }
+        #expect(model.conversions.jobs.first?.state == .waiting)
+        #expect(model.rows.first?.title == "Converting \u{201C}slow.mov\u{201D} and 1 more")
+        model.conversions.remove(model.conversions.jobs.last!.id)
+        try await wait("the next") { model.conversions.active.isEmpty }
+        #expect(names(root) == ["next.mov", "next.mp3", "slow.mov"])
+    }
+
+    @Test func sayWhyItFailed() async throws {
+        let model = try model()
+        model.conversions.convert(try file("silent.mov"), as: .mp3)
+        try await wait("the end") { model.conversions.active.isEmpty }
+        #expect(model.conversions.jobs.first?.state == .failed("It has no sound to save"))
+        #expect(names(root) == ["silent.mov"])
+    }
+
+    @Test func picturesNeedNoFFmpeg() async throws {
+        let model = try model(ffmpeg: false)
+        // See-through, so as a JPEG it goes on white.
+        let context = try #require(CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
+        let picture = root.appending(path: "Logo.png")
+        try #require(image.representation(using: .png, properties: [:])).write(to: picture)
+        model.enter(.convert(picture))
+        #expect(model.rows.map(\.title) == ["JPEG", "HEIC", "Smaller JPEG"])
+        model.performSelected()
+        try await wait("the picture") { model.conversions.active.isEmpty }
+        let made = try #require(NSBitmapImageRep(data: Data(contentsOf: root.appending(path: "Logo.jpg"))))
+        #expect(made.pixelsWide == 60 && made.pixelsHigh == 40)
+        #expect(try #require(made.colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB)).redComponent > 0.95)
+        model.enter(.convert(root.appending(path: "a.mov")))
+        #expect(model.rows.map(\.id) == ["convert-tools"])
+    }
+
+    @Test func typedInTheMainSearch() throws {
+        let model = try model()
+        model.query = "convert holiday"
+        #expect(model.rows.contains { $0.id == "convert" })
+        model.query = "convert 5 km in mi"
+        #expect(!model.rows.contains { $0.id == "convert" })
+        model.query = "heic to jpg"
+        #expect(model.rows.first?.title == "Convert File")
+    }
+
+    // MARK: Menus
+
+    @Test func menusAreReadWhenThePageOpens() async throws {
+        let model = try model()
+        model.query = "menu export"
+        #expect(model.rows.first?.id == "menus")
+        model.enter(.command(LauncherModel.menuPage))
+        #expect(model.rows.map(\.id) == ["menus-none"])
+        // As if read, since that needs Accessibility.
+        model.menus.app = (1, "Pages")
+        model.menus.found.items = [AppMenuItem(path: ["File", "Export To", "PDF\u{2026}"], id: 0), AppMenuItem(path: ["File", "Print\u{2026}"], isEnabled: false, id: 1)]
+        model.query = "export pdf"
+        #expect(model.rows.map(\.title) == ["PDF\u{2026}"] && model.rows[0].section == "Pages" && model.rows[0].subtitle == "File \u{25B8} Export To")
+        model.query = "print"
+        #expect(model.rows.first?.subtitle?.contains("greyed out") == true)
+    }
+
+    // MARK: Keep Awake
+
+    @Test func keepsAwakeUntilToldOrTime() throws {
+        let model = try model()
+        defer { model.awake.stop() }
+        model.query = "awake 2h"
+        #expect(model.rows.first?.title == "Keep Awake for 2 hours")
+        model.performSelected()
+        #expect(model.awake.isOn)
+        model.query = ""
+        #expect(model.rows.first?.id == "awake-on")
+        model.awake.check(now: .now.addingTimeInterval(7100))
+        #expect(model.awake.isOn)
+        model.awake.check(now: .now.addingTimeInterval(7300))
+        #expect(!model.awake.isOn)
+        final class Going { var isOver = false }
+        let going = Going()
+        model.awake.start(.done("it ends") { going.isOver })
+        model.awake.check()
+        #expect(model.awake.isOn && model.awake.summary == "until it ends")
+        going.isOver = true
+        model.awake.check()
+        #expect(!model.awake.isOn)
+        model.query = "awake"
+        #expect(model.rows.first?.title == "Keep Awake" && model.rows.first?.id == "cmd:Keep Awake")
+        model.performSelected()
+        #expect(model.rows.map(\.id) == ["awake:30", "awake:60", "awake:120", "awake:300", "awake-on-until"])
+    }
+
+    // MARK: The rest
+
+    @Test func cleansTheCopiedLink() throws {
+        let model = try model()
+        var copied: String?
+        model.writeClipboard = { copied = $0 }
+        model.cleanCopiedLink()
+        #expect(copied == nil && model.message == "Copy a link first, then run this")
+        model.readClipboard = { "https://a.com/?utm_source=x&id=1" }
+        model.cleanCopiedLink()
+        #expect(copied == "https://a.com/?id=1")
+    }
+
+    @Test func aPickedColorCopiesEachWay() throws {
+        let model = try model()
+        var copied: String?
+        model.writeClipboard = { copied = $0 }
+        model.enter(.color(PickedColor(red: 1, green: 1, blue: 1)))
+        #expect(model.rows.compactMap(\.accessory) == ["HEX", "RGB", "HSL", "SwiftUI"])
+        model.performSelected()
+        #expect(copied == "#FFFFFF")
+    }
+
+    @Test func sweepShowsWhatItFoundAndOnlyWhenInstalled() throws {
+        defer { Integrations.refresh() }
+        let model = try model()
+        Integrations.pretend([])
+        #expect(!model.commands.contains { $0.name == "Sweep" })
+        Integrations.pretend([.sweep])
+        #expect(model.commands.contains { $0.name == "Sweep" })
+        model.enter(.sweep)
+        #expect(model.rows.map(\.title) == ["Open Sweep"])
+        let summary = Sweep.Summary(scanned: .now, safeBytes: 5_000_000, sections: [
+            .init(id: "logs", title: "Logs", symbol: "text.alignleft", bytes: 1_000_000, items: 1),
+            .init(id: "dupes", title: "Duplicates", symbol: "doc.on.doc", bytes: 0, items: 0),
+            .init(id: "caches", title: "App Caches", symbol: "internaldrive", bytes: 4_000_000, items: 3),
+        ])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(summary).write(to: model.sweepFile)
+        model.refresh()
+        #expect(model.rows.map(\.id) == ["sweep-open", "sweep:caches", "sweep:logs", "sweep-scan"])
+        #expect(model.rows[0].title == "5 MB safe to clean up")
+        model.sweepTakesLinks = { false }
+        model.refresh()
+        #expect(!model.rows.contains { $0.id == "sweep-scan" })
+    }
+
+    @Test func readsAQRCode() async throws {
+        let filter = try #require(CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data("https://hop.test/1".utf8)]))
+        let big = try #require(filter.outputImage).transformed(by: .init(scaleX: 12, y: 12))
+        let image = try #require(CIContext().createCGImage(big.clampedToExtent(), from: big.extent.insetBy(dx: -60, dy: -60)))
+        #expect(await TextRecognition.codes(in: image) == ["https://hop.test/1"])
+    }
+}

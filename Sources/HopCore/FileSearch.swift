@@ -47,7 +47,8 @@ public enum FileSearch {
 
     /// Best matches first: names that start with the query, then other name matches,
     /// with recently used files ahead among equals.
-    public static func rank(_ hits: [Hit], query: String, limit: Int = 12) -> [Hit] {
+    /// `wanted` is asked before the cut, so files of other kinds can't crowd out the ones meant.
+    public static func rank(_ hits: [Hit], query: String, limit: Int = 12, wanted: (Hit) -> Bool = { _ in true }) -> [Hit] {
         let lowered = query.lowercased()
         func score(_ hit: Hit) -> Int {
             let name = hit.name.lowercased()
@@ -55,7 +56,7 @@ public enum FileSearch {
             if name.hasPrefix(lowered) { score += 1000 } else if name.contains(lowered) { score += 500 }
             return score
         }
-        return hits.filter { !isNoise($0.path) }
+        return hits.filter { !isNoise($0.path) && wanted($0) }
             .map { ($0, score($0)) }
             .sorted { a, b in
                 if a.1 != b.1 { return a.1 > b.1 }

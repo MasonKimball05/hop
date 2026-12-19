@@ -80,7 +80,7 @@ final class VideoDownloader {
     func lookUp(_ url: URL?) {
         guard url != lookUp?.url else { return }
         lookUpTask?.cancel()
-        if let looking { Self.stop(looking) }
+        if let looking { ToolRunner.stop(looking) }
         looking = nil
         lookUps += 1
         let number = lookUps
@@ -139,7 +139,7 @@ final class VideoDownloader {
         guard !moving.contains(id) else { return }
         jobs.removeAll { $0.id == id }
         if let process = processes[id] {
-            Self.stop(process) // its folder goes once it has ended
+            ToolRunner.stop(process) // its folder goes once it has ended
         } else {
             try? FileManager.default.removeItem(at: work(id))
         }
@@ -151,8 +151,8 @@ final class VideoDownloader {
 
     /// Hop is quitting.
     func stopAll() {
-        if let looking { Self.stop(looking) }
-        processes.values.forEach(Self.stop)
+        if let looking { ToolRunner.stop(looking) }
+        processes.values.forEach { ToolRunner.stop($0) }
         try? FileManager.default.removeItem(at: setup.work)
     }
 
@@ -227,55 +227,9 @@ final class VideoDownloader {
 
     // MARK: yt-dlp
 
-    /// Starts yt-dlp; `line` gets each line it prints as it comes, and `ended` its exit
-    /// status, everything it printed (unless `line` took it) and its errors.
     private func run(_ arguments: [String], line: (@MainActor @Sendable (String) -> Void)? = nil,
                      ended: @escaping @MainActor @Sendable (Int32, Data, String) -> Void) throws -> Process {
-        guard let tool = VideoDownload.tool("yt-dlp", in: setup.tools) else { throw CocoaError(.fileNoSuchFile) }
-        let process = Process(), out = Pipe(), err = Pipe()
-        process.executableURL = tool
-        process.arguments = arguments
-        // Where it finds ffmpeg, and deno for YouTube.
-        process.environment = ProcessInfo.processInfo.environment.merging(
-            ["PATH": (setup.tools + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":"), "PYTHONUNBUFFERED": "1"]) { $1 }
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = out
-        process.standardError = err
-        try process.run()
-
-        // Both read as they fill, since a full pipe would stop it.
-        let reading = out.fileHandleForReading, readingErrors = err.fileHandleForReading
-        Task.detached {
-            async let errors = Self.readAll(readingErrors)
-            var output = Data()
-            if let line {
-                do {
-                    for try await text in reading.bytes.lines { await line(text) }
-                } catch {}
-            } else {
-                output = await Self.readAll(reading)
-            }
-            let problems = await errors
-            process.waitUntilExit()
-            await ended(process.terminationStatus, output, String(decoding: problems, as: UTF8.self))
-        }
-        return process
-    }
-
-    private nonisolated static func readAll(_ handle: FileHandle) async -> Data {
-        await withCheckedContinuation { done in
-            DispatchQueue.global().async { done.resume(returning: handle.readDataToEndOfFile()) }
-        }
-    }
-
-    /// Stops it and the ffmpeg it may have started, which would otherwise carry on.
-    private static func stop(_ process: Process) {
-        guard process.isRunning else { return }
-        let children = Process()
-        children.executableURL = URL(filePath: "/usr/bin/pkill")
-        children.arguments = ["-TERM", "-P", String(process.processIdentifier)]
-        try? children.run()
-        children.waitUntilExit()
-        process.terminate()
+        // The folders are also where it finds ffmpeg, and deno for YouTube.
+        try ToolRunner.run("yt-dlp", arguments, in: setup.tools, line: line, ended: ended)
     }
 }

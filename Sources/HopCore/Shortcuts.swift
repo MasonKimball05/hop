@@ -4,7 +4,7 @@ import Foundation
 /// defaults under "shortcuts" as JSON; an action missing there uses its default, and
 /// one stored as null is turned off.
 public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
-    case launcher, ask, talk, explain, askArea, copyText, pasteAnswer
+    case launcher, ask, talk, explain, askArea, copyText, pasteAnswer, dictate
 
     public var title: String {
         switch self {
@@ -15,6 +15,7 @@ public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .askArea: "Ask About Area"
         case .copyText: "Copy Text from Screen"
         case .pasteAnswer: "Paste Latest Answer"
+        case .dictate: "Dictate where you\u{2019}re typing (hold or tap)"
         }
     }
 
@@ -27,6 +28,7 @@ public enum ShortcutAction: String, CaseIterable, Codable, Sendable {
         case .askArea: Shortcut(keyCode: 0, modifiers: Shortcut.control | Shortcut.option, key: "A")
         case .copyText: Shortcut(keyCode: 8, modifiers: Shortcut.control | Shortcut.option, key: "C")
         case .pasteAnswer: Shortcut(keyCode: 9, modifiers: Shortcut.control | Shortcut.option, key: "V")
+        case .dictate: Shortcut(keyCode: 2, modifiers: Shortcut.control | Shortcut.option, key: "D")
         }
     }
 }

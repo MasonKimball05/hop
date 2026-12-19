@@ -11,6 +11,16 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.4.0", items: [
+            "Dictate anywhere: hold \u{2303}\u{2325}D, talk, and let go; the words go where you\u{2019}re typing, in any app. Tap it instead to keep going until you tap again. Change the keys in Settings \u{25B8} Shortcuts",
+            "Convert File: videos to MP4, GIF or just the sound, pictures to JPEG, PNG or HEIC, and smaller copies to send. \u{2318}K \u{25B8} Convert\u{2026} on a file works too. Video and sound need ffmpeg (brew install ffmpeg)",
+            "Search Menus: type \u{201C}menu export\u{201D} to find and choose anything in the menus of the app you\u{2019}re using",
+            "Keep Awake: \u{201C}awake 2h\u{201D}, or until downloads or a focus session finish",
+            "Clean Link takes the tracking out of a link you copied, and Pick Color copies any color on the screen",
+            "Copy Text from Screen reads a QR code when you drag over just the code",
+            "Empty Trash, Eject Disks and Toggle Microphone",
+            "With Sweep installed, see what there is to clean up and go straight to it",
+        ]),
         Entry(version: "1.3.0", items: [
             "Download Video: paste a link to a video or a playlist, pick a quality or just the sound, and Hop saves it while you get on with something else. It shows up once yt-dlp is installed (brew install yt-dlp ffmpeg)",
             "Choose where they\u{2019}re saved in Settings \u{25B8} Launcher \u{25B8} Downloaded videos",

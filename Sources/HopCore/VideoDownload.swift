@@ -218,22 +218,8 @@ public enum VideoDownload {
             .filter { !["part", "ytdl", "temp", "tmp", "jpg", "png", "webp"].contains($0.pathExtension.lowercased()) }
         func size(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
         guard let file = files.max(by: { size($0) < size($1) }) else { throw Problem("yt-dlp finished without making a file") }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = file.deletingPathExtension().lastPathComponent
-        // One at a time: two finishing together could find the same name free, and the
-        // second move would replace the first one's file.
-        return try saving.withLock {
-            var target = folder.appending(path: file.lastPathComponent), count = 1
-            while FileManager.default.fileExists(atPath: target.path) {
-                count += 1
-                target = folder.appending(path: "\(name) \(count).\(file.pathExtension)")
-            }
-            try FileManager.default.moveItem(at: file, to: target)
-            return target
-        }
+        return try SafeSave.move(file, into: folder)
     }
-
-    private static let saving = NSLock()
 
     /// "0:19", "1:02:03"
     public static func length(_ seconds: Int) -> String {

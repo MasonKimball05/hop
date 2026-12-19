@@ -34,6 +34,12 @@ final class LauncherModel {
         case keys
         /// A command's own page, for what it takes ("Check Site": a site's address).
         case command(CommandPage)
+        /// What a file can be converted to.
+        case convert(URL)
+        /// A colour picked off the screen, ready to copy.
+        case color(PickedColor)
+        /// What Sweep found to clean up.
+        case sweep
 
         /// The main search, or a command's page, which searches as if its word were typed.
         var isSearch: Bool {
@@ -73,6 +79,9 @@ final class LauncherModel {
             case .setShortcut: "Shortcut"
             case .keys: "Keyboard Shortcuts"
             case .command(let page): page.name
+            case .convert: "Convert"
+            case .color: "Color"
+            case .sweep: "Sweep"
             }
         }
 
@@ -83,6 +92,7 @@ final class LauncherModel {
             case .homebaseApp: .homebase
             case .repo: .repos
             case .port: .ports(0)
+            case .convert: .command(LauncherModel.convertPage)
             default: .search
             }
         }
@@ -209,6 +219,9 @@ final class LauncherModel {
     var watchErrors: (Bool) -> Void = { _ in }
     var openSettings: () -> Void = {}
     var showWelcome: () -> Void = {}
+    var dictate: () -> Void = {}
+    /// Opens the launcher again at a page, after something else was in front.
+    var showAgain: (Mode) -> Void = { _ in }
     /// Pauses (true) and restores Hop's global shortcuts while keys are recorded.
     var recordingKeys: (Bool) -> Void = { _ in }
     /// After a result's shortcut changes, so it can be registered.
@@ -243,6 +256,23 @@ final class LauncherModel {
     @ObservationIgnored var downloads = VideoDownloader() { didSet { watchDownloads() } }
     /// Something changed there while the ⌘K list was open.
     @ObservationIgnored var downloadsWaiting = false
+    /// Files converting, which carry on too.
+    @ObservationIgnored var conversions = FileConverter() { didSet { watchConversions() } }
+    @ObservationIgnored let awake = KeepAwake()
+    var menus = MenuState()
+    @ObservationIgnored var menuReads = 0
+    // Stand-ins in tests, which have no other app, clipboard or Sweep to look at.
+    @ObservationIgnored var readMenus: (pid_t) async -> AppMenus.Found = { await AppMenus.read($0) }
+    @ObservationIgnored var frontApp: () -> (pid: pid_t, name: String)? = {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
+        return (app.processIdentifier, app.localizedName ?? "That App")
+    }
+    @ObservationIgnored var readClipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }
+    @ObservationIgnored var copiedFile: () -> URL? = {
+        (NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
+    }
+    @ObservationIgnored var sweepFile = Sweep.defaultFile
+    @ObservationIgnored var sweepTakesLinks: () -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: Sweep.scanLink) != nil }
     var eclipse: Eclipse.Session?
     @ObservationIgnored var eclipseSaved: Date?
     var extensionList = ExtensionListState()
@@ -264,6 +294,11 @@ final class LauncherModel {
         loadQuicklinks()
         describeApps()
         watchDownloads()
+        watchConversions()
+    }
+
+    private func watchConversions() {
+        conversions.changed = { [weak self] in self?.conversionsChanged() }
     }
 
     private func watchDownloads() {
@@ -292,6 +327,9 @@ final class LauncherModel {
         case .setShortcut(_, let title): "Press the shortcut for \(title)\u{2026}"
         case .keys: "Filter keyboard shortcuts\u{2026}"
         case .command(let page): page.prompt + "\u{2026}"
+        case .convert(let file): "Convert \(file.lastPathComponent) to\u{2026}"
+        case .color: "Copy it as\u{2026}"
+        case .sweep: "Filter what Sweep found\u{2026}"
         }
     }
 
@@ -382,6 +420,7 @@ final class LauncherModel {
         case .ports: loadPorts()
         case .snippets: loadSnippets()
         case .jobs: loadJobs()
+        case .command(Self.menuPage): loadMenus()
         default: break
         }
     }
@@ -452,6 +491,9 @@ final class LauncherModel {
         case .daybook: daybookRows()
         case .focusTime: focusTimeRows()
         case .command(let page): commandPageRows(page)
+        case .convert(let file): convertChoiceRows(file)
+        case .color(let color): colorRows(color)
+        case .sweep: sweepRows()
         case .extensionList(let command, _): extensionListRows(command)
         case .setAlias(let key, let title): aliasRows(key: key, title: title)
         case .setQuickKey(let key, let title): quickKeyRows(key: key, title: title)
@@ -534,6 +576,19 @@ final class LauncherModel {
             Command(name: "Eclipse History", subtitle: "Pages you\u{2019}ve visited in Eclipse: type \u{201C}h swift docs\u{201D}", symbol: "clock.arrow.circlepath", needs: .eclipse, fills: "h ", prompt: "Search pages you\u{2019}ve visited") { $0.query = "h " },
             Command(name: "Search Pages You\u{2019}ve Read", subtitle: "By what was on them, from Eclipse\u{2019}s index: type \u{201C}page diffie hellman\u{201D}", symbol: "text.page.badge.magnifyingglass", needs: .eclipse, fills: "page ", prompt: "Search what was on pages you\u{2019}ve read") { $0.query = "page " },
             Command(name: "Search Files", subtitle: "By name, from Spotlight: type \u{201C}f syllabus\u{201D}", symbol: "doc.text.magnifyingglass", fills: "f ", prompt: "Search files by name") { $0.query = "f " },
+            Command(name: Self.convertPage.name, subtitle: "Videos, sound and pictures to MP4, GIF, MP3, JPEG and more: type \u{201C}convert holiday\u{201D}", symbol: Self.convertPage.symbol,
+                    fills: Self.convertPage.word, prompt: Self.convertPage.prompt, otherNames: ["Video Converter", "Image Converter", "Compress Video", "HEIC to JPG", "Make GIF", "ffmpeg"]) { $0.enter(.command(Self.convertPage)) },
+            Command(name: Self.menuPage.name, subtitle: "Find and choose anything in the menus of the app you were using: type \u{201C}menu export\u{201D}", symbol: Self.menuPage.symbol,
+                    fills: Self.menuPage.word, prompt: Self.menuPage.prompt, otherNames: ["Menu Bar Search", "Menu Items"]) { $0.enter(.command(Self.menuPage)) },
+            Command(name: "Dictate", subtitle: "Talk, and the words go where you\u{2019}re typing; \(Shortcuts.display(.dictate)) from anywhere", symbol: "mic.fill",
+                    otherNames: ["Speech to Text", "Voice Typing", "Transcribe"]) { $0.hide(); $0.dictate() },
+            Command(name: Self.awakePage.name, subtitle: "Stop the Mac going to sleep for a while: type \u{201C}awake 2h\u{201D}", symbol: Self.awakePage.symbol,
+                    fills: Self.awakePage.word, prompt: Self.awakePage.prompt, otherNames: ["Caffeinate", "Prevent Sleep", "Stay Awake", "No Sleep"]) { $0.enter(.command(Self.awakePage)) },
+            Command(name: "Clean Link", subtitle: "Takes the tracking out of the link you copied", symbol: "link.badge.plus", otherNames: ["Remove Tracking", "Clean URL"]) { $0.cleanCopiedLink() },
+            Command(name: "Pick Color", subtitle: "Click anywhere on screen and copy its color as HEX, RGB, HSL or SwiftUI", symbol: "eyedropper",
+                    otherNames: ["Color Picker", "Colour Picker", "Eyedropper"]) { $0.pickColor() },
+            Command(name: "Sweep", subtitle: "What there is to clean up on this Mac; review it in Sweep", symbol: Self.sweepSymbol, needs: .sweep,
+                    otherNames: ["Clean Up", "Cleaner", "Free Up Space", "Disk Space", "Storage"]) { $0.enter(.sweep) },
             Command(name: "Clipboard History", subtitle: "Search and paste recent copies", symbol: "doc.on.clipboard") { $0.enter(.clipboard) },
             Command(name: "Snippets", subtitle: "Saved text to paste, with {date} and {clipboard}", symbol: "text.quote") { $0.enter(.snippets) },
             Command(name: "Repos", subtitle: "Git projects in \(Repos.folderName): open in the right IDE, terminal, GitHub", symbol: "folder.badge.gearshape") { $0.enter(.repos) },
@@ -607,7 +662,11 @@ final class LauncherModel {
         var out: [Row] = []
 
         if everything, let row = downloadRow(for: text) { out.append(row) }
-        if text.isEmpty, let row = downloadingRow() { out.append(row) }
+        if text.isEmpty {
+            out += [downloadingRow(), convertingRow(), everything ? awakeRunningRow() : nil].compactMap { $0 }
+        }
+        out += awakeRows(for: text)
+        if everything { out += [convertRow(for: text), menuRow(for: text)].compactMap { $0 } }
         if everything, let question = question(in: text) {
             out.append(Row(id: "ask", title: "Ask Claude: \u{201C}\(question)\u{201D}", subtitle: "Sends a screenshot of your screen with the question",
                            icon: .symbol("sparkles", .systemOrange), actionName: "Ask") { [unowned self] in ask(question) })
@@ -768,7 +827,12 @@ final class LauncherModel {
 
     /// A command's page: its results for what's typed, or what to type.
     private func commandPageRows(_ page: CommandPage) -> [Row] {
-        let found = page == Self.downloadPage ? downloadPageRows() : searchRows(everything: false)
+        let found = switch page {
+        case Self.downloadPage: downloadPageRows()
+        case Self.convertPage: convertPageRows()
+        case Self.menuPage: menuRows()
+        default: searchRows(everything: false)
+        }
         guard found.isEmpty else { return found }
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
         return [Row(id: "page-prompt", title: typed ? "Keep typing" : page.prompt, subtitle: typed ? page.prompt : nil,

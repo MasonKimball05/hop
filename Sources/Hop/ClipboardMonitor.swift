@@ -38,6 +38,34 @@ final class ClipboardMonitor {
         paused = false
     }
 
+    /// Everything on the clipboard now, every type, to put back after borrowing it.
+    static func contents() -> [NSPasteboardItem] {
+        (NSPasteboard.general.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+    }
+
+    /// Puts text on the clipboard just long enough for `use` to paste it, then puts back
+    /// what was there. Marked so other clipboard managers leave it out too.
+    func lend(_ text: String, to use: () async -> Void) async {
+        let saved = Self.contents()
+        pause()
+        defer { resume() }
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setString("", forType: .init("org.nspasteboard.TransientType"))
+        pasteboard.writeObjects([item])
+        let ours = pasteboard.changeCount
+        await use()
+        // Something copied meanwhile stays.
+        guard pasteboard.changeCount == ours else { return }
+        pasteboard.clearContents()
+        if !saved.isEmpty { pasteboard.writeObjects(saved) }
+    }
+
     private func poll() {
         let change = pasteboard.changeCount
         guard !paused, change != lastChange else { return }
