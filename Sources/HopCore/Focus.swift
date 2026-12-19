@@ -40,7 +40,7 @@ public enum Focus {
         return minutes(in: length).flatMap { (1...120).contains($0) ? $0 : nil }
     }
 
-    private static func minutes(in word: String) -> Int? {
+    static func minutes(in word: String) -> Int? {
         let lower = word.lowercased()
         if let match = lower.wholeMatch(of: #/(\d+)h(?:(\d+)m?)?/#) {
             return Int(match.1)! * 60 + (match.2.flatMap { Int($0) } ?? 0)

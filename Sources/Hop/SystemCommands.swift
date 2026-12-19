@@ -9,6 +9,7 @@ struct SystemCommand {
         /// These go through loginwindow, which shows macOS's own "Are you sure?"
         /// dialog, so a stray Return can't restart the Mac.
         case restart, shutDown, logOut
+        case emptyTrash, ejectDisks, toggleMicrophone
         case settings(String)
         /// A window layout, done on the frontmost app's window.
         case window(WindowLayout)
@@ -28,6 +29,9 @@ struct SystemCommand {
         SystemCommand(name: "Restart", subtitle: "macOS asks to confirm first", symbol: "restart", actionName: "Restart\u{2026}", kind: .restart),
         SystemCommand(name: "Shut Down", subtitle: "macOS asks to confirm first", symbol: "power", actionName: "Shut Down\u{2026}", kind: .shutDown),
         SystemCommand(name: "Log Out", subtitle: "macOS asks to confirm first", symbol: "rectangle.portrait.and.arrow.right", actionName: "Log Out\u{2026}", kind: .logOut),
+        SystemCommand(name: "Empty Trash", subtitle: "Hop asks to confirm first", symbol: "trash", actionName: "Empty Trash\u{2026}", kind: .emptyTrash),
+        SystemCommand(name: "Eject Disks", subtitle: "Every external disk and disk image", symbol: "eject.fill", actionName: "Eject", kind: .ejectDisks),
+        SystemCommand(name: "Toggle Microphone", subtitle: "Mute or unmute the Mac\u{2019}s microphone, for every app", symbol: "mic.slash.fill", actionName: "Toggle", kind: .toggleMicrophone),
     ] + WindowLayout.allCases.map { layout in
         SystemCommand(name: layout.name, subtitle: layout.subtitle, symbol: layout.symbol, actionName: "Move Window", kind: .window(layout))
     } + settingsPanes.map { name, id in
@@ -70,12 +74,66 @@ extension LauncherModel {
             runAppleScript("tell application \"loginwindow\" to \u{00AB}event aevtrsdn\u{00BB}")
         case .logOut:
             runAppleScript("tell application \"loginwindow\" to \u{00AB}event aevtlogo\u{00BB}")
+        case .emptyTrash: emptyTrash()
+        case .ejectDisks: ejectDisks()
+        case .toggleMicrophone:
+            switch Microphone.toggle() {
+            case true?: Toast.show("Microphone muted", symbol: "mic.slash.fill")
+            case false?: Toast.show("Microphone on", symbol: "mic.fill")
+            case nil: Toast.show("This microphone can\u{2019}t be muted from here", symbol: "exclamationmark.triangle")
+            }
         case .settings(let id):
             if let url = URL(string: "x-apple.systempreferences:" + id) { NSWorkspace.shared.open(url) }
         case .window(let layout):
             // After the launcher has stepped aside; it never takes the frontmost app's
             // place, so the window you were using is still the one in front.
             DispatchQueue.main.async { WindowMover.apply(layout) }
+        }
+    }
+
+    /// Nothing gets this back, so it asks, with Cancel as what Return does.
+    private func emptyTrash() {
+        let alert = NSAlert()
+        alert.messageText = "Empty the Trash?"
+        alert.informativeText = "Everything in it is deleted for good. This can\u{2019}t be undone."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Empty Trash").hasDestructiveAction = true
+        NSApp.activate()
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        Task {
+            do {
+                _ = try await Shell.run("/usr/bin/osascript", ["-e", "tell application \"Finder\" to if (count items of trash) > 0 then empty trash"])
+                Toast.show("Trash emptied", symbol: "trash")
+            } catch {
+                Toast.show("Finder couldn\u{2019}t empty the Trash", symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    private func ejectDisks() {
+        Task {
+            let (ejected, stuck) = await Task.detached {
+                let keys: Set<URLResourceKey> = [.volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey, .volumeIsLocalKey, .volumeNameKey]
+                var ejected: [String] = [], stuck: [String] = []
+                for volume in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: [.skipHiddenVolumes]) ?? [] {
+                    guard let values = try? volume.resourceValues(forKeys: keys), values.volumeIsLocal == true, values.volumeIsInternal != true,
+                          values.volumeIsEjectable == true || values.volumeIsRemovable == true else { continue }
+                    let name = values.volumeName ?? volume.lastPathComponent
+                    do {
+                        try NSWorkspace.shared.unmountAndEjectDevice(at: volume)
+                        ejected.append(name)
+                    } catch {
+                        // One disk can hold several volumes, which go together.
+                        if FileManager.default.fileExists(atPath: volume.path) { stuck.append(name) } else { ejected.append(name) }
+                    }
+                }
+                return (ejected, stuck)
+            }.value
+            if !stuck.isEmpty {
+                Toast.show("Still in use: \(stuck.joined(separator: ", "))", symbol: "exclamationmark.triangle")
+            } else {
+                Toast.show(ejected.isEmpty ? "No disks to eject" : "Ejected \(ejected.joined(separator: ", "))", symbol: "eject.fill")
+            }
         }
     }
 

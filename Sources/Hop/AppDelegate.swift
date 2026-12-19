@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var setupPreviews = SetupPreviews(settings: settings)
     private let errorWatcher = ErrorWatcher()
     private let focus = FocusTimer()
+    private let dictation = DictateAnywhere()
+    private var awakeItem: NSMenuItem!
     private let eclipseWatcher = EclipseWatcher()
     /// The Eclipse updates at the top of the menu (with their heading and a separator).
     private var eclipseItems: [NSMenuItem] = []
@@ -176,6 +178,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let session = focus.session, !session.isResting else { return nil }
             return (FocusSession(label: session.label, space: session.space), focus.remaining)
         }
+        dictation.insert = { [weak self] text in self?.type(text) }
+        model.dictate = { [weak self] in
+            // Once the launcher has given the keyboard back.
+            guard let self, !ask.isListening else { return }
+            dictation.start()
+        }
+        model.showAgain = { [weak self] mode in
+            self?.showPanel()
+            self?.model.enter(mode)
+        }
+        model.awake.changed = { [weak self] in self?.showAwake() }
+        model.conversions.finished = { job in
+            if case .finished(let file) = job.state { Toast.show("Made \u{201C}\(file.lastPathComponent.suffix(60))\u{201D}") }
+        }
         model.downloads.finished = { job in Toast.show("Downloaded \u{201C}\(job.video.title.prefix(60))\u{201D}") }
         model.showBrief = { [weak self] in self?.showBrief() }
         model.askAboutPage = { [weak self] in
@@ -192,8 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focus.resume()
         errorWatcher.onChange = { [weak self] found in self?.showError(found) }
         showError(errorWatcher.found)
-        if !taken.isEmpty {
-            let names = taken.map { "\($0.title) (\(Shortcuts.display($0)))" }.sorted().joined(separator: ", ")
+        // One Hop chose itself in an update isn't worth a warning; Settings shows it.
+        let newcomers: Set<ShortcutAction> = Shortcuts.load()[.dictate] == .some(ShortcutAction.dictate.defaultShortcut) ? [.dictate] : []
+        if !taken.subtracting(newcomers).isEmpty {
+            let names = taken.subtracting(newcomers).map { "\($0.title) (\(Shortcuts.display($0)))" }.sorted().joined(separator: ", ")
             showAlert("Some shortcuts are already in use",
                       "Another app has claimed: \(names). Pick different keys in Hop\u{2019}s Settings; everything also works from the menu bar icon.")
         }
@@ -209,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Updater.shared.isBusy = { [weak self] in
             NSApp.windows.contains { $0.isVisible && $0.canBecomeKey } || self?.ask.isRunning == true
                 || self?.model.downloads.active.isEmpty == false
+                || self?.model.conversions.active.isEmpty == false || self?.dictation.isOn == true
+                || self?.model.awake.isOn == true
         }
         Updater.shared.start()
     }
@@ -224,15 +244,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         model.habitStore?.save()
         model.downloads.stopAll()
+        model.conversions.stopAll()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let count = model.downloads.active.count
-        guard count > 0 else { return .terminateNow }
+        let videos = model.downloads.active.count, files = model.conversions.active.count
+        guard videos + files > 0 else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = count == 1 ? "A video is still downloading" : "\(count) videos are still downloading"
-        alert.informativeText = "Quitting Hop stops \(count == 1 ? "it" : "them")."
-        alert.addButton(withTitle: "Keep Downloading")
+        alert.messageText = [videos == 0 ? nil : videos == 1 ? "a video is still downloading" : "\(videos) videos are still downloading",
+                             files == 0 ? nil : files == 1 ? "a file is still converting" : "\(files) files are still converting"]
+            .compactMap { $0 }.joined(separator: " and ").capitalizedFirst
+        alert.informativeText = "Quitting Hop stops \(videos + files == 1 ? "it" : "them")."
+        alert.addButton(withTitle: "Keep Going")
         alert.addButton(withTitle: "Quit Anyway")
         NSApp.activate()
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
@@ -268,6 +291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let shortcut = Shortcuts.load()[action] ?? nil
             updateMenu(action, shortcut)
             guard let shortcut else { continue }
+            // A result you gave these keys before Hop had a use for them keeps them.
+            if action == .dictate, Bindings.load().shortcuts.values.contains(shortcut) { continue }
             let id = UInt32(index + 1)
             let hotKey = switch action {
             case .launcher: HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id) { [weak self] in self?.togglePanel() }
@@ -278,8 +303,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .pasteAnswer: HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id) { [weak self] in self?.ask.pasteLatestAnswer() }
             // Hold to talk: listens while held, asks when let go.
             case .talk: HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id,
-                               action: { [weak self] in self?.showAsk(); self?.ask.startListening() },
+                               action: { [weak self] in
+                                   guard self?.dictation.isOn == false else { return }
+                                   self?.showAsk()
+                                   self?.ask.startListening()
+                               },
                                release: { [weak self] in self?.ask.stopListening(send: true) })
+            case .dictate: HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id,
+                                  action: { [weak self] in
+                                      guard let self, !ask.isListening else { return }
+                                      hidePanel()
+                                      dictation.press()
+                                  },
+                                  release: { [weak self] in self?.dictation.release() })
             }
             if let hotKey { hotKeys[action] = hotKey } else { taken.insert(action) }
         }
@@ -438,6 +474,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { Paster.pressCommandV() }
     }
 
+    /// Puts dictated text where you're typing and leaves the clipboard as it was.
+    private func type(_ text: String) {
+        guard Paster.isAllowed else {
+            clipboard.write(text)
+            Paster.requestPermission()
+            return Toast.show("Copied. Allow Hop under Accessibility to type it for you", symbol: "doc.on.clipboard")
+        }
+        Task {
+            await clipboard.lend(text) {
+                try? await Task.sleep(for: .milliseconds(80))
+                Paster.pressCommandV()
+                // Apps read the clipboard a moment after the keys.
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+        }
+    }
+
     /// Pastes an Ask Claude answer where you were typing. The Ask window steps aside so
     /// the keyboard goes back to that app, then comes back without taking it.
     private func pasteFromAsk(_ text: String) {
@@ -485,6 +538,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             guard let image = await ScreenRegion.pick() else { return }
             let lines = await TextRecognition.lines(in: image, fast: false)
+            // Only with no text around it: a box over a page that has one is after the words.
+            if lines.isEmpty, let code = await TextRecognition.codes(in: image).first {
+                model.copy(code)
+                return Toast.show("Copied the QR code: \(ClaudeCLI.selectionPreview(code, length: 50))", symbol: "qrcode")
+            }
             guard !lines.isEmpty else { return Toast.show("No text found there", symbol: "text.badge.xmark") }
             let text = lines.joined(separator: "\n")
             // Through the clipboard as usual, so it lands in clipboard history too.
@@ -531,6 +589,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         focusItems.forEach { $0.isHidden = session == nil }
         focusItems[2].isHidden = session?.isResting ?? true // a break has nothing to cancel
     }
+
+    // MARK: Keep Awake
+
+    private func showAwake() {
+        awakeItem.isHidden = !model.awake.isOn
+        awakeItem.title = "Let Mac Sleep (Awake \(model.awake.summary ?? ""))"
+    }
+
+    @objc private func letSleep() { model.awake.stop() }
 
     private func startFocus(minutes: Int, label: String?) {
         let space = model.focusSpace(for: label)
@@ -805,6 +872,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ]
         focusItems[0].image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
         focusItems.forEach { $0.isHidden = true }
+        awakeItem = menu.addItem(withTitle: "Let Mac Sleep", action: #selector(letSleep), keyEquivalent: "")
+        awakeItem.image = NSImage(systemSymbolName: "mug.fill", accessibilityDescription: nil)
+        awakeItem.isHidden = true
         answerItem = menu.addItem(withTitle: "Show Claude\u{2019}s Answer", action: #selector(showAnswerFromMenu), keyEquivalent: "")
         answerItem.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
         answerItem.isHidden = true
@@ -813,6 +883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcutItems[.explain] = menu.addItem(withTitle: "Explain Selection", action: #selector(explainFromMenu), keyEquivalent: "")
         shortcutItems[.askArea] = menu.addItem(withTitle: "Ask About Area\u{2026}", action: #selector(askAboutAreaFromMenu), keyEquivalent: "")
         shortcutItems[.copyText] = menu.addItem(withTitle: "Copy Text from Screen\u{2026}", action: #selector(copyTextFromMenu), keyEquivalent: "")
+        shortcutItems[.dictate] = menu.addItem(withTitle: "Dictate", action: #selector(dictateFromMenu), keyEquivalent: "")
         watchItem = menu.addItem(withTitle: "Watch Screen Quietly", action: #selector(toggleQuietWatching), keyEquivalent: "")
         daybookItems = [
             menu.addItem(withTitle: "Today\u{2019}s Brief", action: #selector(showBriefFromMenu), keyEquivalent: ""),
@@ -944,6 +1015,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func askAboutAreaFromMenu() { askAboutArea() }
 
+    @objc private func dictateFromMenu() { model.dictate() }
+
     @objc private func copyTextFromMenu() { copyTextFromScreen() }
 
     @objc private func findDeadlinesFromMenu() { findDeadlines() }
@@ -975,6 +1048,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate()
         alert.runModal()
     }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 extension AppDelegate: UNUserNotificationCenterDelegate {

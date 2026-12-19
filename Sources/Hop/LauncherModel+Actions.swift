@@ -109,7 +109,7 @@ extension LauncherModel {
         actionsShown = false
         if downloadsWaiting {
             downloadsWaiting = false
-            downloadsChanged()
+            refreshKeepingSelection()
         }
     }
 
@@ -149,7 +149,7 @@ extension LauncherModel {
                 hide()
             },
             RowAction(title: "Copy Path", symbol: "link") { [unowned self] in copyAndClose(url.path) },
-        ]
+        ] + convertActions(url)
     }
 
     func appActions(_ url: URL) -> [RowAction] {
@@ -189,7 +189,8 @@ extension LauncherModel {
 
     /// Starts (or stops) a Spotlight search when the query is "f …".
     func searchFilesIfAsked() {
-        guard mode.isSearch, let text = FileSearch.query(fromCommand: searchText.trimmingCharacters(in: .whitespaces)) else {
+        let asked = isOnConvertPage ? "f " + query : searchText
+        guard mode.isSearch, let text = FileSearch.query(fromCommand: asked.trimmingCharacters(in: .whitespaces)) else {
             finder.cancel()
             fileQuery = nil
             return
@@ -197,7 +198,8 @@ extension LauncherModel {
         guard text != fileQuery else { return }
         fileQuery = text
         fileSearching = true
-        finder.search(text) { [weak self] hits in
+        fileHits = []
+        finder.search(text, convertible: isOnConvertPage) { [weak self] hits in
             guard let self, fileQuery == text else { return }
             fileHits = hits
             fileSearching = false
@@ -206,7 +208,7 @@ extension LauncherModel {
     }
 
     func fileRows() -> [Row] {
-        guard let text = fileQuery else { return [] }
+        guard let text = fileQuery, !isOnConvertPage else { return [] }
         if fileHits.isEmpty {
             let title = fileSearching ? "Searching for \u{201C}\(text)\u{201D}\u{2026}" : "No files named like \u{201C}\(text)\u{201D}"
             return [Row(id: "files-status", title: title, subtitle: "Names in your home folder, from Spotlight", icon: .symbol("doc.text.magnifyingglass"))]

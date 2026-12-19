@@ -306,6 +306,9 @@ struct LauncherView: View {
         case .daybook: "From Daybook; Return on a task checks it off"
         case .focusTime: "Kept on this Mac for a year \u{00B7} \u{2318}\u{232B} removes one"
         case .command: "Escape goes back to the search"
+        case .convert: "The original is never changed"
+        case .color: "Return copies it"
+        case .sweep: "Sweep does the cleaning, after you\u{2019}ve looked it over"
         case .extensionList(let command, _): "From the \(command.extensionName) extension"
         }
     }
