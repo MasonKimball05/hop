@@ -56,13 +56,22 @@ struct IslandMusicCard: View {
     let player: MediaController
     let media: Media
     let open: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: 11) {
             IslandCover(image: player.cover(media), size: 38)
             VStack(alignment: .leading, spacing: 2) {
                 Text(media.title).fontWeight(.semibold).lineLimit(1)
-                if let artist = media.artist { Text(artist).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+                HStack(spacing: 6) {
+                    if let artist = media.artist { Text(artist).foregroundStyle(.secondary).lineLimit(1) }
+                    if let blocked = player.blocked(media) {
+                        Button("Show Cover\u{2026}") { player.allow(blocked) }
+                            .buttonStyle(.plain).foregroundStyle(theme.accent).fixedSize()
+                            .help("macOS asks whether Hop can control \(blocked.name)")
+                    }
+                }
+                .font(.system(size: 11.5))
             }
             Spacer(minLength: 0)
             IslandPlayerButtons(player: player, media: media)
@@ -182,7 +191,12 @@ private struct IslandSeekBar: View {
             .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
         }
         .frame(height: 24)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Position")
+        .accessibilityValue(media.position(at: .now).map(Media.clock) ?? "Unknown")
+        .accessibilityAdjustableAction { way in
+            guard media.can.contains(.seek), let duration = media.duration, let now = media.position(at: .now) else { return }
+            seek(min(max(now + (way == .increment ? 15 : -15), 0), duration))
+        }
     }
 }

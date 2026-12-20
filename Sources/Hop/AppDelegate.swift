@@ -265,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Toast.show("macOS wouldn\u{2019}t let Hop keep it awake", symbol: LauncherModel.awakePage.symbol)
             }
         }
-        island.model.settings = { [weak self] in self?.openSettings() }
+        island.model.settings = { [weak self] in self?.showSettings(on: .island) }
         island.model.finishDictating = { [weak self] in self?.dictation.press() }
         island.model.show = { [weak self] kind in self?.showActivity(kind) }
         island.model.stop = { [weak self] kind in
@@ -292,13 +292,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // You can see that for yourself with its app in front.
             guard let self, self.island.panel != nil, !ClaudeWatcher.isInFront(session) else { return }
             let name = "\u{201C}\(session.title.prefix(50))\u{201D}"
-            self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: "sparkles",
+            self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
                             action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         settings.islandChanged = { [weak self] in self?.updateIsland() }
         updateIsland()
         syncIsland()
     }
+
+    @objc private func screensChanged() { if island.screensChanged() { updateIsland() } }
 
     private func updateIsland() {
         island.model.tools = IslandTool.chosen()
@@ -373,11 +376,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func showSettings(on page: SettingsPage) {
+        UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.defaultsKey)
+        openSettings()
+        (settingsWindow?.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of: page) ?? 0
+    }
+
     /// Settings, waiting for this tool's new shortcut.
     private func setShortcut(for tool: IslandTool) {
-        UserDefaults.standard.set(SettingsPage.shortcuts.rawValue, forKey: SettingsPage.defaultsKey)
-        openSettings()
-        (settingsWindow?.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of: .shortcuts) ?? 0
+        showSettings(on: .shortcuts)
         if let action = tool.action { settings.startRecording(action) } else { settings.startRecording(islandKey: tool.key) }
     }
 

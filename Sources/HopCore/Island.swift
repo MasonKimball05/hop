@@ -36,7 +36,7 @@ public enum Island {
 
     /// More cards than this would reach too far down the screen.
     public static let mostCards = 5
-    public static let cardHeight = 56.0, cardGap = 8.0, searchHeight = 42.0, buttonsHeight = 74.0, dictationHeight = 60.0
+    public static let cardHeight = 56.0, cardGap = 8.0, searchHeight = 42.0, buttonsHeight = 70.0, dictationHeight = 60.0
     /// The All Tools page's tiles.
     public static let menuColumns = 4, tileHeight = 68.0
     public static let disksHeight = 288.0, musicHeight = 176.0
@@ -56,15 +56,79 @@ public enum Island {
     /// something there to click.
     public static let lift = CGSize(width: 36, height: 14)
 
-    /// How big the shape is at each stage; `lifted` with the pointer on it.
-    public static func size(_ stage: Stage, notch: CGSize, lifted: Bool = false) -> CGSize {
-        if lifted, stage == .rest || stage == .beside {
-            let size = size(stage, notch: notch)
-            return CGSize(width: size.width + lift.width, height: size.height + lift.height)
+    // MARK: Beside the camera
+
+    /// A width on each side of the notch.
+    public struct Sides: Equatable, Sendable {
+        public var left: Double, right: Double
+        public init(left: Double, right: Double) { (self.left, self.right) = (left, right) }
+        /// Nothing in the way.
+        public static let open = Sides(left: .infinity, right: .infinity)
+    }
+
+    public static let unseen = Sides(left: 54, right: 0)
+
+    /// How much of the menu bar is free on each side, from where the menus and icons in it
+    /// are. There's always the clock on the right, so nothing found there means they couldn't
+    /// be seen: then that side is left alone, and only a symbol goes on the other.
+    public static func room(beside notch: CGRect, taken: [ClosedRange<Double>]) -> Sides {
+        let gap = 4.0
+        let left = taken.filter { $0.lowerBound < notch.minX }.map(\.upperBound).max()
+        let right = taken.filter { $0.lowerBound >= notch.maxX }.map(\.lowerBound).min()
+        let free = left.map { max(0, notch.minX - $0 - gap) } ?? .infinity
+        guard let right else { return Sides(left: min(free, unseen.left), right: unseen.right) }
+        return Sides(left: free, right: max(0, right - notch.maxX - gap))
+    }
+
+    /// How what's beside the camera is laid out, so it covers nothing in the menu bar.
+    public enum Layout: Sendable {
+        /// The symbol on the left of the camera and the value on the right.
+        case split
+        /// Both on one side, where the other is taken.
+        case left, right
+        /// Only room for the symbol.
+        case symbolLeft, symbolRight
+        /// No room at all: it stays in the notch, and opens as ever.
+        case none
+
+        public var sides: Sides {
+            switch self {
+            case .split: Sides(left: 66, right: 66)
+            case .left: Sides(left: 100, right: 0)
+            case .right: Sides(left: 0, right: 100)
+            case .symbolLeft: Sides(left: 36, right: 0)
+            case .symbolRight: Sides(left: 0, right: 36)
+            case .none: Sides(left: 0, right: 0)
+            }
         }
+    }
+
+    public static func layout(in room: Sides) -> Layout {
+        [.split, .left, .right, .symbolLeft, .symbolRight].first { $0.sides.left <= room.left && $0.sides.right <= room.right } ?? .none
+    }
+
+    /// How far the middle of the shape is from the middle of the notch.
+    public static func shift(_ stage: Stage, lifted: Bool = false, room: Sides = .open) -> Double {
+        let sides = closedSides(stage, lifted: lifted, room: room)
+        return (sides.right - sides.left) / 2
+    }
+
+    private static func closedSides(_ stage: Stage, lifted: Bool, room: Sides) -> Sides {
+        guard stage == .rest || stage == .beside else { return Sides(left: 0, right: 0) }
+        var sides = stage == .beside ? layout(in: room).sides : Sides(left: 0, right: 0)
+        if lifted {
+            sides.left += min(lift.width / 2, max(0, room.left - sides.left))
+            sides.right += min(lift.width / 2, max(0, room.right - sides.right))
+        }
+        return sides
+    }
+
+    /// How big the shape is at each stage; `lifted` with the pointer on it.
+    public static func size(_ stage: Stage, notch: CGSize, lifted: Bool = false, room: Sides = .open) -> CGSize {
         switch stage {
-        case .rest: return notch
-        case .beside: return CGSize(width: notch.width + 2 * 66, height: notch.height)
+        case .rest, .beside:
+            let sides = closedSides(stage, lifted: lifted, room: room)
+            return CGSize(width: notch.width + sides.left + sides.right, height: notch.height + (lifted ? lift.height : 0))
         case .message(let room): return CGSize(width: max(room.width, notch.width + 100), height: notch.height + room.height)
         case .dictating: return CGSize(width: max(420, notch.width + 160), height: notch.height + dictationHeight)
         case .dropping(let places):
@@ -90,17 +154,18 @@ public enum Island {
     /// The window around the shape, hanging from the top of the screen. Exactly the shape
     /// while it's closed, so nothing next to it in the menu bar is covered; `growing` or
     /// open, with room for the spring to go past its size and for the shadow. In whole
-    /// points, as macOS would round it to; the shape is centred on the notch, not on this.
-    public static func window(_ size: CGSize, notch: CGRect, roomy: Bool) -> CGRect {
+    /// points, as macOS would round it to; the shape is centered on the notch, not on this, but
+    /// for its `shift`.
+    public static func window(_ size: CGSize, notch: CGRect, shift: Double = 0, roomy: Bool) -> CGRect {
         let side = roomy ? 36.0 : 0, below = roomy ? 48.0 : 0
-        return CGRect(x: notch.midX - size.width / 2 - side, y: notch.maxY - size.height - below,
+        return CGRect(x: notch.midX + shift - size.width / 2 - side, y: notch.maxY - size.height - below,
                       width: size.width + 2 * side, height: size.height + below).integral
     }
 
     /// Whether the pointer is on a shape of this size, or within `slack` of it. The very top
     /// row of the screen counts, where a pointer pushed up against the edge is.
-    public static func isOn(_ pointer: CGPoint, size: CGSize, notch: CGRect, slack: CGFloat = 0) -> Bool {
-        abs(pointer.x - notch.midX) <= size.width / 2 + slack
+    public static func isOn(_ pointer: CGPoint, size: CGSize, notch: CGRect, shift: Double = 0, slack: CGFloat = 0) -> Bool {
+        abs(pointer.x - notch.midX - shift) <= size.width / 2 + slack
             && pointer.y >= notch.maxY - size.height - slack && pointer.y <= notch.maxY + 1
     }
 

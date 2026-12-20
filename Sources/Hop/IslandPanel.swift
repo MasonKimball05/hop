@@ -19,6 +19,9 @@ final class IslandController {
 
     let model = IslandModel()
     private let drags = FileDrags()
+    private let menuBar = MenuBarRoom()
+    /// As last measured; `model.room` follows it.
+    private var room = Island.unseen
     private var dragging: Task<Void, Never>?
     /// Whether the mouse button is down; a stand-in in checks.
     var isPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
@@ -34,6 +37,7 @@ final class IslandController {
     /// Opened with a shortcut, so it stays up even where it would hide.
     private var isSummoned = false
     private var escape: HotKey?
+    private var closedAt = ContinuousClock.now - .seconds(60)
     private var watching: Task<Void, Never>?
     /// Where the pointer is; a stand-in in checks.
     var pointerAt: () -> CGPoint = { NSEvent.mouseLocation }
@@ -56,11 +60,24 @@ final class IslandController {
         model.isPointed = false
         model.isLifted = false
         model.stage = model.wanted
+        model.room = room
         fit(roomy: false)
+        if mayShow { menuBar.watch(notch, on: screen) }
         showOrHide()
     }
 
+    /// Displays were connected, removed or rearranged. Whether that calls for `update`: the
+    /// notch has come, gone or moved. Told by the app, as there's nothing here to notice a
+    /// notch coming back after the lid was closed.
+    func screensChanged() -> Bool {
+        let now = Self.isOn(Self.onKey) ? Self.notchScreen.flatMap(Self.notch) : nil
+        return now != (panel == nil ? nil : notch)
+    }
+
     func set(_ activities: [Island.Activity]) {
+        // You've just started something here. Not songs and Claude, which come and go all day.
+        let mine: Set<Island.Activity.Kind> = [.focus, .rest, .convert, .download, .awake]
+        if model.isTucked, activities.contains(where: { new in mine.contains(new.kind) && !new.isQuiet && !model.activities.contains { $0.kind == new.kind } }) { model.isTucked = false }
         if activities != model.activities { model.activities = activities }
         restage() // a page's own list can change with no card that does
     }
@@ -86,6 +103,7 @@ final class IslandController {
         guard isInSight, !model.isOpen else { return false }
         let offer = IslandModel.Message(text: text, symbol: symbol, choices: choices, asks: true)
         model.offer = offer
+        model.isTucked = false
         show(offer, for: 15)
         offerEnd?.cancel()
         offerEnd = Task {
@@ -145,6 +163,7 @@ final class IslandController {
     func open() {
         guard panel?.isVisible == true, !model.isOpen, model.words == nil else { return }
         hover?.cancel()
+        model.isTucked = false
         if let offer = model.offer {
             if model.message?.asks != true { show(offer, for: 15) }
             return
@@ -172,6 +191,7 @@ final class IslandController {
         model.message = nil
         model.page = page
         model.isOpen = true
+        model.isTucked = false
         // The keyboard stays with the app you're in, all but this.
         escape = HotKey(keyCode: 53, modifiers: 0, id: 997) { [weak self] in self?.close() }
         restage()
@@ -184,9 +204,28 @@ final class IslandController {
         restage()
     }
 
+    /// Into the notch, so what's beside it in the menu bar can be seen.
+    func tuck() {
+        guard model.words == nil else { return }
+        close()
+        messageEnd?.cancel()
+        model.message = nil
+        model.isTucked = true
+        restage()
+    }
+
+    /// Up closes what's open, and puts away what isn't.
+    func scrolled(down: Bool) {
+        if down { return open() }
+        if model.isOpen { return close() }
+        // A mouse's wheel turns several times for what was meant as one.
+        if closedAt.duration(to: .now) > .milliseconds(600) { tuck() }
+    }
+
     func close() {
         hover?.cancel()
         guard model.isOpen else { return }
+        closedAt = .now
         model.isOpen = false
         escape = nil
         restage()
@@ -270,11 +309,12 @@ final class IslandController {
     /// The window grows first, then the shape inside it; on the way back the shape shrinks
     /// first and the window follows, so the window itself is never what's animated.
     private func restage() {
+        measure()
         let next = model.wanted, lifted = model.wantsLift
-        guard let panel, next != model.stage || lifted != model.isLifted else { return }
+        guard let panel, next != model.stage || lifted != model.isLifted || room != model.room else { return }
         change += 1
         let number = change
-        let roomy = Island.window(Island.size(next, notch: notch.size), notch: notch, roomy: true)
+        let roomy = Island.window(Island.size(next, notch: notch.size, room: room), notch: notch, shift: Island.shift(next, room: room), roomy: true)
         panel.place(panel.frame.union(roomy), around: notch.midX)
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let spring: Animation = still ? .easeInOut(duration: 0.12)
@@ -282,6 +322,7 @@ final class IslandController {
         withAnimation(spring, completionCriteria: .removed) {
             model.stage = next
             model.isLifted = lifted
+            model.room = room
         } completion: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.change == number else { return }
@@ -291,8 +332,12 @@ final class IslandController {
         }
     }
 
+    /// Only worth keeping up with the menu bar while there's something beside the camera, or
+    /// about to be.
+    private func measure() { menuBar.isNeeded = panel?.isVisible == true && (model.wanted == .beside || model.isPointed) }
+
     private func fit(roomy: Bool) {
-        panel?.place(Island.window(model.size, notch: notch, roomy: roomy), around: notch.midX)
+        panel?.place(Island.window(model.size, notch: notch, shift: model.shift, roomy: roomy), around: notch.midX)
     }
 
     /// Checks where the pointer really is. macOS only says when it crosses the window, which
@@ -317,7 +362,7 @@ final class IslandController {
 
     /// Goes by the shape as it will be once it's done moving, so it can't flicker while it does.
     private var isUnderPointer: Bool {
-        panel?.isVisible == true && Island.isOn(pointerAt(), size: model.size, notch: notch, slack: model.isPointed ? 3 : 0)
+        panel?.isVisible == true && Island.isOn(pointerAt(), size: model.size, notch: notch, shift: model.shift, slack: model.isPointed ? 3 : 0)
     }
 
     // MARK: Window
@@ -334,11 +379,16 @@ final class IslandController {
             guard let self, let screen = Self.notchScreen, NSMouseInRect(self.pointerAt(), screen.frame, false) else { return }
             self.dragBegan(files)
         }
+        menuBar.changed = { [weak self] in
+            self?.room = $0
+            self?.restage()
+        }
         panel.host.pointerMoved = { [weak self] in self?.lookForPointer() }
-        panel.host.scrolled = { [weak self] down in if down { self?.open() } else { self?.close() } }
+        panel.host.scrolled = { [weak self] in self?.scrolled(down: $0) }
         self.panel = panel
         model.open = { [weak self] in self?.open() }
         model.close = { [weak self] in self?.close() }
+        model.tuck = { [weak self] in self?.tuck() }
         model.go = { [weak self] in self?.go($0) }
         model.dismiss = { [weak self] in self?.dismiss() }
 
@@ -353,7 +403,6 @@ final class IslandController {
         }) { monitors.append(own) }
 
         let workspace = NSWorkspace.shared.notificationCenter
-        observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.update() }
         observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.spaceChanged() }
         observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.spaceChanged() }
     }
@@ -378,6 +427,7 @@ final class IslandController {
         isSummoned = false
         dragging?.cancel()
         drags.update(false)
+        menuBar.stop()
         model.drop = nil
         model.isPointed = false
         model.isLifted = false
@@ -429,6 +479,7 @@ final class IslandController {
         } else if !panel.isVisible {
             if mayShow { panel.orderFrontRegardless() }
         }
+        measure()
     }
 
     private static func isFullScreen(_ screen: NSScreen) -> Bool {

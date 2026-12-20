@@ -47,7 +47,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .timer: "timer"
         case .system: "gauge.with.dots.needle.50percent"
         case .files: "tray.full"
-        case .claudeCode: "apple.terminal"
+        case .claudeCode: ClaudeMark.standIn
         case .disks: "internaldrive"
         case .keepAwake: "mug"
         case .explain: "text.magnifyingglass"
@@ -188,7 +188,7 @@ struct IslandTile: View {
     var body: some View {
         Button(action: act) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 17)).frame(height: 22)
+                IslandSymbol(name: symbol, size: 17).frame(height: 22)
                     .foregroundStyle(isOn || isPointed ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.primary.opacity(0.85)))
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
                     .foregroundStyle(isPointed ? .primary : .secondary)
@@ -370,7 +370,7 @@ struct IslandSystem: View {
             GridRow {
                 part("Processor", "cpu", stats.processor.map(Self.percent), stats.processor).gridCellColumns(2)
                 part("Memory", "memorychip", stats.memory.map(Self.percent), stats.memory).gridCellColumns(2)
-                part("Battery", stats.battery?.isCharging == true ? "battery.100percent.bolt" : "battery.75percent",
+                part("Battery", Self.batterySymbol(stats.battery),
                      stats.battery.map { "\($0.percent)%" } ?? "None", stats.battery.map { Double($0.percent) / 100 }).gridCellColumns(2)
             }
             GridRow {
@@ -390,6 +390,11 @@ struct IslandSystem: View {
             }
         }
         .task { await stats.watch() }
+    }
+
+    private static func batterySymbol(_ battery: SystemStats.Battery?) -> String {
+        guard let battery else { return "battery.0percent" }
+        return battery.isCharging ? "battery.100percent.bolt" : "battery.\(min(max((battery.percent + 12) / 25, 0), 4) * 25)percent"
     }
 
     private static func percent(_ share: Double) -> String { "\(Int((share * 100).rounded()))%" }

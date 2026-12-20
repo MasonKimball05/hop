@@ -10,7 +10,7 @@ struct IslandClaude: View {
     var body: some View {
         if claude.sessions.isEmpty {
             VStack(spacing: 6) {
-                Image(systemName: "apple.terminal").font(.system(size: 22)).foregroundStyle(.secondary)
+                IslandSymbol(name: ClaudeMark.standIn, size: 22).foregroundStyle(.secondary)
                 Text(ClaudeWatcher.isOn ? "No sessions open" : "Claude Code is off here").font(.system(size: 14, weight: .semibold))
                 Text(ClaudeWatcher.isOn ? "Claude Code sessions show here while they\u{2019}re open." : "Turn it on in Settings, under Island.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)

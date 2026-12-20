@@ -33,6 +33,8 @@ final class MediaController {
     /// What the island shows.
     var shown: Media? { Media.shown(all, chosen: chosen) }
     func cover(_ media: Media) -> NSImage? { covers[media.track] }
+    /// The player this is in, when macOS hasn't let Hop control it, so it has no cover.
+    func blocked(_ media: Media) -> Blocked? { blocked.first { $0.id == PlayerEvents.bundleID(media.id) } }
 
     func choose(_ media: Media) { chosen = media.id; changed() }
 
@@ -67,6 +69,8 @@ final class MediaController {
                 case .allowed:
                     let now = await Task.detached { source == .music ? PlayerEvents.music() : PlayerEvents.spotify() }.value
                     set(now.map { [$0] } ?? [], from: { $0 == source })
+                    // The song may have started before Hop was allowed to ask for its cover.
+                    all.filter { $0.id == source }.forEach { loadCover($0) }
                 case .denied, .notAsked: blocked.append(Blocked(id: id, name: name))
                 case .notRunning: set([], from: { $0 == source })
                 }
@@ -95,11 +99,18 @@ final class MediaController {
 
     fileprivate func heard(_ media: Media?, from source: Media.Source) {
         var media = media
+        let isNew = !all.contains { $0.id == source }
         // The same song, playing on or paused: from where it had got to, until it's asked.
         if let old = all.first(where: { $0.id == source }), old.track == media?.track, media?.position == nil { media?.position = old.position(at: .now) }
         set(media.map { [$0] } ?? [], from: { $0 == source })
         guard media != nil, let id = PlayerEvents.bundleID(source) else { return }
-        Task { await readPosition(id, source) }
+        Task {
+            await readPosition(id, source)
+            // It may have opened since Hop last looked at what it may control.
+            guard isNew, !blocked.contains(where: { $0.id == id }) else { return }
+            let access = await Task.detached { PlayerEvents.access(id) }.value
+            if access == .denied || access == .notAsked, !blocked.contains(where: { $0.id == id }) { blocked.append(Blocked(id: id, name: source.name)) }
+        }
     }
 
     fileprivate func lookAtEclipse() {
@@ -137,7 +148,7 @@ final class MediaController {
         if let first = now.first, first.isPlaying, all.first(where: { $0.id == first.id })?.isPlaying != true { chosen = nil }
         all = now
         covers = covers.filter { track, _ in now.contains { $0.track == track } }
-        now.forEach(loadCover)
+        now.forEach { loadCover($0) }
         changed()
         keepAskingEclipse()
     }
@@ -185,7 +196,7 @@ final class MediaController {
         Task {
             defer { loading.remove(track) }
             // A song that has only just started may not have its cover yet.
-            for wait in [0, 1.5, 4] {
+            for wait in [0, 1.5, 4, 10] {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard all.contains(where: { $0.track == track }) else { return }
                 let data: Data?
@@ -238,7 +249,8 @@ final class MediaController {
             let wasBlocked = blocked.contains { $0.id == id }
             do {
                 try await Task.detached { try PlayerEvents.send(control, to: id, seconds: seconds) }.value
-                if wasBlocked { look() } // just allowed: now the cover and position can be read
+                // Just allowed, maybe: now the cover and position can be read.
+                if wasBlocked || covers[media.track] == nil { look() }
             } catch PlayerEvents.Failure.notAllowed {
                 explainPermission(media.id == .music ? "Music" : "Spotify")
                 refused(media)
@@ -262,7 +274,7 @@ final class MediaController {
             if access == .denied { explainPermission(player.name) }
             loading = []
             look()
-            all.forEach(loadCover)
+            all.forEach { loadCover($0) }
         }
     }
 
@@ -283,7 +295,8 @@ final class MediaController {
     }
 
     /// For Hop Dev's made-up states and for checks.
-    func pretend(_ media: [Media], covers: [String: NSImage] = [:]) {
+    func pretend(_ media: [Media], covers: [String: NSImage] = [:], blocked: [Blocked] = []) {
+        self.blocked = blocked
         all = media
         self.covers = covers
         changed()

@@ -11,7 +11,7 @@ import Testing
     @Test func previewsChangeNothing() {
         let defaults = UserDefaults.standard
         let keys = ["claudePath", "reposFolder", "notesFolder", Updater.checkKey, Updater.autoKey, WelcomeWindow.resumeKey,
-                    WelcomeWindow.shownKey, Shortcuts.defaultsKey] + Integration.allCases.map(\.offKey)
+                    WelcomeWindow.shownKey, Shortcuts.defaultsKey, IslandController.onKey, IslandController.hoverKey] + Integration.allCases.map(\.offKey)
         let before = keys.map { defaults.object(forKey: $0) as? NSObject }
         let clipboard = NSPasteboard.general.changeCount
         for (_, state) in SetupState.examples {
@@ -34,6 +34,8 @@ import Testing
             model.setLaunchAtLogin(false)
             model.setAutoUpdate(true)
             model.setIntegration(.daybook, on: false)
+            model.setIsland(false)
+            model.setIslandHover(true)
             model.chooseProjectsFolder()
             model.chooseNotesFolder()
             #expect(model.state == state)
@@ -90,5 +92,46 @@ import Testing
         #expect(try await signIn("echo unknown command >&2; exit 1") == .unknown)
         #expect(try await signIn("exec sleep 30", timeout: 0.3) == .unknown)
         #expect(await SetupCheck.signIn(URL(filePath: "/nonexistent/claude")) == .unknown)
+    }
+}
+
+@MainActor @Suite struct IslandSetupTests {
+    @Test func theIslandHasAStepOnlyOnAMacWithANotch() {
+        var state = SetupState()
+        #expect(WelcomeModel(preview: state).steps == [.setUp, .extras, .makeItYours, .island, .tryIt])
+        state.hasNotch = false
+        let model = WelcomeModel(preview: state)
+        #expect(model.steps == [.setUp, .extras, .makeItYours, .tryIt])
+        model.step = 3
+        #expect(model.page == .tryIt)
+    }
+
+    @Test func theTourShowsEachPartOfTheIsland() {
+        let model = IslandModel()
+        func stage(_ part: IslandTour.Part) -> Island.Stage { IslandTour.set(model, to: part); return model.stage }
+        #expect(stage(.beside) == .beside)
+        #expect(stage(.open) == .open(.home, cards: 1))
+        if case .message = stage(.message) {} else { Issue.record("no message") }
+        #expect(stage(.files) == .dropping(3))
+        #expect(stage(.beside) == .beside) // nothing left over from the others
+        // They all fit in the picture.
+        for part in IslandTour.Part.allCases { #expect(Island.size(stage(part), notch: model.notch).height * IslandTour.scale <= IslandTour.height) }
+    }
+
+    /// The lid closed and opened again: the island has to come back.
+    @Test func theIslandNoticesTheNotchComingAndGoing() {
+        let island = IslandController()
+        let isWanted = IslandController.isOn(IslandController.onKey) && IslandController.notchScreen != nil
+        #expect(island.screensChanged() == isWanted)
+        island.update()
+        #expect(!island.screensChanged()) // up where it should be, or nowhere to be
+    }
+
+    @Test func aSongNeedsPermissionOnlyWhenItsOwnPlayerIsBlocked() {
+        let player = MediaController(), music = MediaController.Blocked(id: PlayerEvents.musicID, name: "Music")
+        func song(_ source: Media.Source) -> Media { Media(id: source, title: "A", artist: nil, album: nil, isPlaying: true, duration: nil, position: nil, track: "a") }
+        player.pretend([song(.music), song(.spotify)], blocked: [music])
+        #expect(player.blocked(song(.music)) == music)
+        #expect(player.blocked(song(.spotify)) == nil && player.blocked(song(.eclipse(tab: "1"))) == nil)
     }
 }

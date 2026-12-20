@@ -81,6 +81,29 @@ import Testing
         #expect(!island.dictate(words))
     }
 
+    @Test func tuckedAwayItStaysInTheNotchUntilThereIsAReason() {
+        let island = IslandController(), model = island.model
+        let song = Island.Activity(.music, "Song"), focus = Island.Activity(.focus, "Essay"), claude = Island.Activity(.claude, "hop")
+        island.set([song, focus])
+        #expect(model.wanted == .beside)
+        island.scrolled(down: false)
+        #expect(model.isTucked && model.wanted == .rest)
+        // The next song, or Claude getting to work, isn't one; nor is what was going on already.
+        island.set([Island.Activity(.music, "Another"), focus, claude])
+        #expect(model.wanted == .rest)
+        // Open, everything's on it.
+        model.isOpen = true
+        #expect(model.wanted == .open(.home, cards: 3))
+        // Scrolling up closes it, and the rest of the same turn of a wheel doesn't tuck it.
+        model.isTucked = false
+        island.scrolled(down: false)
+        island.scrolled(down: false)
+        #expect(!model.isOpen && !model.isTucked)
+        island.tuck()
+        island.set([focus, Island.Activity(.convert, "Trip.mov")])
+        #expect(!model.isTucked && model.wanted == .beside)
+    }
+
     @Test func toolsAreRealAndFitTheGrid() {
         #expect(IslandTool.allCases.count <= 24) // six rows
         for tool in IslandTool.allCases {

@@ -108,7 +108,7 @@ struct IslandSettings: View {
         } header: {
             Text("Beside the Camera")
         } footer: {
-            note("The island widens for these while they\u{2019}re going on, one at a time, the first in this list first. Turned off, they still have a card when you open it.")
+            note("The island widens for these while they\u{2019}re going on, one at a time, the first in this list first, and only where nothing\u{2019}s in the menu bar already. Turned off, they still have a card when you open it.")
         }
     }
 
@@ -121,9 +121,15 @@ struct IslandSettings: View {
                     home[place] = tool
                     save(home.map(\.rawValue), IslandTool.homeKey)
                 })) {
-                    ForEach(IslandTool.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    ForEach(IslandTool.allCases) { label($0).tag($0) }
                 }
             }
+        }
+    }
+
+    private func label(_ tool: IslandTool) -> some View {
+        Label { Text(tool.title) } icon: {
+            if tool.symbol == ClaudeMark.standIn, let mark = ClaudeMark.image { Image(nsImage: mark) } else { Image(systemName: tool.symbol) }
         }
     }
 
@@ -131,7 +137,7 @@ struct IslandSettings: View {
         Section {
             ForEach(Array(tools.enumerated()), id: \.element) { place, tool in
                 HStack {
-                    Label(tool.title, systemImage: tool.symbol)
+                    label(tool)
                     Spacer()
                     move(tool, place, by: -1, "chevron.up", "Move Up")
                     move(tool, place, by: 1, "chevron.down", "Move Down")

@@ -15,7 +15,9 @@ enum Toast {
     /// `action` is a button, which only the island has.
     static func show(_ text: String, symbol: String = "checkmark.circle.fill", action: FocusNextPanel.Choice? = nil) {
         // Not from the test runner: a toast there would flash on the screen of whoever runs them.
-        guard Bundle.main.bundleURL.pathExtension == "app", !island(text, symbol, action) else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        VoiceOver.announce(text)
+        guard !island(text, symbol, action) else { return }
         hideTask?.cancel()
         panel?.orderOut(nil)
 

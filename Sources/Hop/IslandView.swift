@@ -41,6 +41,9 @@ final class IslandModel {
     var message: Message?
     /// A choice that hasn't been made: it's shown for a while, then waits beside the camera.
     var offer: Message?
+    /// Put away inside the notch, to see what's in the menu bar, until it's opened or
+    /// you start something in Hop.
+    var isTucked = false
     /// What's being dictated, while it is.
     var words: DictateAnywhere.Words?
 
@@ -66,6 +69,7 @@ final class IslandModel {
 
     @ObservationIgnored var open: () -> Void = {}
     @ObservationIgnored var close: () -> Void = {}
+    @ObservationIgnored var tuck: () -> Void = {}
     @ObservationIgnored var search: () -> Void = {}
     @ObservationIgnored var go: (Island.Page) -> Void = { _ in }
     /// What each tool's tile in All Tools shows under its name.
@@ -95,7 +99,7 @@ final class IslandModel {
 
     var wanted: Island.Stage {
         Island.stage(isOpen: isOpen, message: message?.size, dictating: words != nil, dropping: drop.map { $0.isNear ? $0.places.count : 0 },
-                     isWaiting: offer != nil, page: page, count: count, activities: activities)
+                     isWaiting: offer != nil && !isTucked, page: page, count: count, activities: isTucked && !isOpen ? [] : activities)
     }
     private var count: Int {
         switch page {
@@ -106,7 +110,10 @@ final class IslandModel {
         }
     }
     var wantsLift: Bool { isPointed && (wanted == .rest || wanted == .beside) }
-    var size: CGSize { Island.size(stage, notch: notch, lifted: isLifted) }
+    /// What's free on each side of the notch, so it covers nothing in the menu bar.
+    var room = Island.Sides.open
+    var size: CGSize { Island.size(stage, notch: notch, lifted: isLifted, room: room) }
+    var shift: CGFloat { Island.shift(stage, lifted: isLifted, room: room) }
 }
 
 /// The shape and what's in it. The top is always plain black, to meet the camera; the
@@ -154,6 +161,15 @@ struct IslandView: View {
         .onTapGesture {
             if model.words != nil { model.finishDictating() } else if !model.isOpen, model.message?.asks != true { model.open() }
         }
+        .contextMenu {
+            // Its pages have menus of their own.
+            if !model.isOpen, model.words == nil {
+                Button("Open") { model.open() }
+                if model.stage != .rest { Button("Tuck Away") { model.tuck() } }
+                Button("Island Settings\u{2026}") { model.settings() }
+            }
+        }
+        .offset(x: model.shift)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.theme, theme)
         .environment(\.colorScheme, .dark)
@@ -166,15 +182,19 @@ struct IslandView: View {
         switch model.stage {
         case .rest: Color.clear
         case .beside:
-            if let activity = Island.beside(model.atRest) {
-                HStack {
+            let layout = Island.layout(in: model.room)
+            if let activity = Island.beside(model.atRest), layout != .none {
+                HStack(spacing: 8) {
+                    if layout == .right || layout == .symbolRight { Spacer(minLength: 0) }
                     if activity.kind == .music, let player = model.player, let media = player.shown, let cover = player.cover(media) {
                         IslandCover(image: cover, size: 22)
                     } else {
-                        Image(systemName: activity.kind.symbol).font(.system(size: 13, weight: .semibold))
+                        IslandSymbol(name: activity.kind.symbol, size: 13, weight: .semibold)
                     }
-                    Spacer()
-                    if let value = activity.value {
+                    if layout == .split { Spacer() }
+                    if layout == .symbolLeft || layout == .symbolRight {
+                        EmptyView()
+                    } else if let value = activity.value {
                         Text(value).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 52, alignment: .trailing)
                     } else {
@@ -184,9 +204,10 @@ struct IslandView: View {
                         default: Image(systemName: "ellipsis").symbolEffect(.variableColor.iterative)
                         }
                     }
+                    if layout == .left || layout == .symbolLeft { Spacer(minLength: 0) }
                 }
                 .foregroundStyle(theme.accent)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, layout == .symbolLeft || layout == .symbolRight ? 10 : 14)
                 .frame(height: model.notch.height)
                 .transition(.opacity)
             }
@@ -232,7 +253,7 @@ struct IslandView: View {
     private func said(_ message: IslandModel.Message) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 9) {
-                Image(systemName: message.symbol).foregroundStyle(theme.accent)
+                IslandSymbol(name: message.symbol, size: 13).foregroundStyle(theme.accent)
                 Text(message.text).fontWeight(.medium).lineLimit(5).fixedSize(horizontal: false, vertical: true)
                 if message.asks {
                     Spacer(minLength: 0)
@@ -323,6 +344,7 @@ struct IslandView: View {
                     Text(page.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
                 Spacer()
+                corner("Tuck Away", "chevron.up") { model.tuck() }
                 corner("Settings", "gearshape") { model.close(); model.settings() }
             }
             .frame(height: model.notch.height)
@@ -381,8 +403,7 @@ private struct IslandCard: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            Image(systemName: activity.kind.symbol)
-                .font(.system(size: 14, weight: .medium))
+            IslandSymbol(name: activity.kind.symbol, size: 14, weight: .medium)
                 .foregroundStyle(theme.accent)
                 .frame(width: 34, height: 34)
                 .background(theme.accent.opacity(0.17), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -449,7 +470,7 @@ extension Island.Activity.Kind {
         case .rest: "cup.and.saucer.fill"
         case .convert: "arrow.triangle.2.circlepath"
         case .download: "arrow.down.circle.fill"
-        case .claude: "apple.terminal"
+        case .claude: ClaudeMark.standIn
         case .music: "music.note"
         case .awake: "mug.fill"
         case .shelf: "tray.full.fill"
