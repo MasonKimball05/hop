@@ -28,6 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let errorWatcher = ErrorWatcher()
     private let focus = FocusTimer()
     private let dictation = DictateAnywhere()
+    private let island = IslandController()
+    private let shelf = ShelfStore(folder: ConfigFile.folder)
+    private let claudeCode = ClaudeWatcher()
+    private let media = MediaController()
+    /// Downloads and conversions that failed, so each is said once.
+    private var failed: Set<UUID> = []
     private var awakeItem: NSMenuItem!
     private let eclipseWatcher = EclipseWatcher()
     /// The Eclipse updates at the top of the menu (with their heading and a separator).
@@ -154,10 +160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         setUpStatusItem()
+        settings.isFree = { [weak self] in self?.model.shortcutIsFree($0) ?? true }
         settings.applyShortcuts = { [weak self] in self?.registerShortcuts() ?? [] }
         settings.pauseShortcuts = { [weak self] in self?.pauseAllShortcuts() }
         settings.titles = { [weak self] keys in
-            Dictionary((self?.model.rows(forKeys: keys) ?? []).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            let island = keys.compactMap { key in IslandTool.title(forKey: key).map { (key, $0) } }
+            return Dictionary((self?.model.rows(forKeys: keys) ?? []).map { ($0.id, $0.title) } + island, uniquingKeysWith: { first, _ in first })
         }
         settings.bindingsChanged = { [weak self] in
             self?.model.bindings = Bindings.load()
@@ -188,11 +196,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.showPanel()
             self?.model.enter(mode)
         }
-        model.awake.changed = { [weak self] in self?.showAwake() }
+        model.awake.changed = { [weak self] in self?.showAwake(); self?.syncIsland() }
         model.conversions.finished = { job in
-            if case .finished(let file) = job.state { Toast.show("Made \u{201C}\(file.lastPathComponent.suffix(60))\u{201D}") }
+            if case .finished(let file) = job.state { Toast.show("Made \u{201C}\(file.lastPathComponent.suffix(60))\u{201D}", action: .reveal(file)) }
         }
-        model.downloads.finished = { job in Toast.show("Downloaded \u{201C}\(job.video.title.prefix(60))\u{201D}") }
+        model.downloads.finished = { job in
+            let file: URL? = if case .finished(let file) = job.state { file } else { nil }
+            Toast.show("Downloaded \u{201C}\(job.video.title.prefix(60))\u{201D}", action: file.map { .reveal($0) })
+        }
         model.showBrief = { [weak self] in self?.showBrief() }
         model.askAboutPage = { [weak self] in
             self?.showAsk()
@@ -202,10 +213,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.showAsk()
             self?.ask.startQuiz(.page(url: nil, title: nil))
         }
-        focus.onTick = { [weak self] session, remaining in self?.showFocus(session, remaining) }
+        focus.onTick = { [weak self] session, remaining in self?.showFocus(session, remaining); self?.syncIsland() }
         eclipseWatcher.onChange = { [weak self] updates in self?.showEclipseUpdates(updates) }
         eclipseWatcher.start()
         focus.resume()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appOpened), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        // At once, though Hop is never the app in front.
+        for name in [Eclipse.focusEnded, Eclipse.focusReplaced] {
+            DistributedNotificationCenter.default().addObserver(self, selector: #selector(eclipseFocusEnded), name: .init(name), object: nil,
+                                                                suspensionBehavior: .deliverImmediately)
+        }
         errorWatcher.onChange = { [weak self] found in self?.showError(found) }
         showError(errorWatcher.found)
         // One Hop chose itself in an update isn't worth a warning; Settings shows it.
@@ -231,6 +248,182 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 || self?.model.awake.isOn == true
         }
         Updater.shared.start()
+        setUpIsland()
+    }
+
+    private func setUpIsland() {
+        island.model.search = { [weak self] in self?.showPanel() }
+        island.model.setShortcut = { [weak self] in self?.setShortcut(for: $0) }
+        island.model.use = { [weak self] in self?.use($0) }
+        island.model.startFocus = { [weak self] in self?.startFocus(minutes: $0, label: nil) }
+        island.model.eject = { [weak self] in self?.model.ejectDisks(only: $0) }
+        island.model.cleanUp = { [weak self] in self?.model.showAgain(.sweep) }
+        island.model.takeBreak = { [weak self] in self?.focus.rest(minutes: Focus.breakLength) }
+        island.model.keepAwake = { [weak self] minutes in
+            let until = minutes.map { KeepAwake.Until.date(.now.addingTimeInterval(Double($0) * 60)) } ?? .stopped
+            if self?.model.awake.start(until) == false {
+                Toast.show("macOS wouldn\u{2019}t let Hop keep it awake", symbol: LauncherModel.awakePage.symbol)
+            }
+        }
+        island.model.settings = { [weak self] in self?.showSettings(on: .island) }
+        island.model.finishDictating = { [weak self] in self?.dictation.press() }
+        island.model.show = { [weak self] kind in self?.showActivity(kind) }
+        island.model.stop = { [weak self] kind in
+            switch kind {
+            case .focus, .rest: self?.focus.finish()
+            case .awake: self?.model.awake.stop()
+            default: break
+            }
+        }
+        Toast.island = { [weak self] text, symbol, action in self?.island.say(text, symbol: symbol, action: action) ?? false }
+        FocusNextPanel.island = { [weak self] text, symbol, choices in self?.island.offer(text, symbol: symbol, choices: choices) ?? false }
+        FocusNextPanel.endIsland = { [weak self] in self?.island.endOffer() }
+        island.lostWords = { [weak self] in self?.dictation.showPanel() }
+        dictation.island = { [weak self] words in self?.island.dictate(words) ?? false }
+        model.workChanged = { [weak self] in self?.syncIsland(); self?.sayWhatFailed() }
+        island.model.player = media
+        media.changed = { [weak self] in self?.syncIsland() }
+        island.model.shelf = shelf
+        shelf.changed = { [weak self] in self?.syncIsland() }
+        island.model.received = { [weak self] in self?.receive($1, for: $0) }
+        island.model.claude = claudeCode
+        claudeCode.changed = { [weak self] in self?.syncIsland() }
+        claudeCode.news = { [weak self] session in
+            // You can see that for yourself with its app in front.
+            guard let self, self.island.panel != nil, !ClaudeWatcher.isInFront(session) else { return }
+            let name = "\u{201C}\(session.title.prefix(50))\u{201D}"
+            self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
+                            action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        settings.islandChanged = { [weak self] in self?.updateIsland() }
+        updateIsland()
+        syncIsland()
+    }
+
+    @objc private func screensChanged() { if island.screensChanged() { updateIsland() } }
+
+    private func updateIsland() {
+        island.model.tools = IslandTool.chosen()
+        island.model.homeTools = IslandTool.chosenHome()
+        island.update()
+        claudeCode.update(ClaudeWatcher.isOn && island.panel != nil)
+        syncIsland()
+        media.update(MediaController.isOn && island.panel != nil)
+    }
+
+    /// Gives the island what's going on now.
+    private func syncIsland() {
+        if focus.session != nil { island.endOffer() } // what's next was chosen somewhere else
+        let quiet = Island.Activity.Kind.quiet()
+        let all = Island.activities(focus: focus.session, remaining: focus.remaining, conversions: model.conversions.jobs,
+                                     downloads: model.downloads.jobs, awake: model.awake.until, awakeSummary: model.awake.summary, media: media.shown,
+                                    claude: claudeCode.sessions, shelf: shelf.files)
+        island.set(all.map { activity in
+            var activity = activity
+            if quiet.contains(activity.kind) { activity.isQuiet = true }
+            return activity
+        })
+    }
+
+    /// Files let go on the island.
+    private func receive(_ files: [URL], for place: Shelf.Drop) {
+        HopLog.shared.info("Island took \(files.count) file\(files.count == 1 ? "" : "s") to \(place.rawValue)")
+        guard let file = files.first else { return }
+        switch place {
+        case .keep:
+            shelf.add(files)
+            island.say("Kept \(files.count == 1 ? "\u{201C}\(file.lastPathComponent.prefix(50))\u{201D}" : "\(files.count) files")", symbol: "tray.full.fill",
+                       action: .init(title: "Show", symbol: "tray.full") { [weak self] in _ = self?.island.toggle(.shelf) })
+        case .convert: model.showAgain(.convert(file))
+        case .ask: model.askAboutFile(file)
+        }
+    }
+
+    /// One that fails with the launcher closed would otherwise just be gone.
+    private func sayWhatFailed() {
+        let conversions = model.conversions.jobs.compactMap { job in
+            if case .failed = job.state { (job.id, job.file.lastPathComponent, "convert", Island.Activity.Kind.convert) } else { nil }
+        }
+        let downloads = model.downloads.jobs.compactMap { job in
+            if case .failed = job.state { (job.id, job.video.title, "download", Island.Activity.Kind.download) } else { nil }
+        }
+        let now = conversions + downloads
+        for (id, name, verb, kind) in now where !failed.contains(id) && !panel.isVisible {
+            Toast.show("Couldn\u{2019}t \(verb) \u{201C}\(name.prefix(60))\u{201D}", symbol: "exclamationmark.triangle.fill",
+                       action: .init(title: "Why?", symbol: "questionmark") { [weak self] in self?.showActivity(kind) })
+        }
+        failed = Set(now.map(\.0)) // one tried again can fail again
+    }
+
+    /// One of the island's shortcuts.
+    private func runIsland(_ key: String) {
+        if panel.isVisible { hidePanel() }
+        guard let page = key == IslandTool.openKey ? .home : IslandTool(key: key)?.page else {
+            if let tool = IslandTool(key: key) {
+                island.close()
+                use(tool)
+            }
+            return
+        }
+        guard !island.toggle(page), !dictation.isOn else { return }
+        // It's off, or on a Mac whose notch isn't in use: the launcher does the same.
+        switch page {
+        case .timer: showActivity(.focus)
+        case .awake: showActivity(.awake)
+        case .home, .menu: showPanel()
+        case .system, .disks, .music, .shelf, .claude: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
+        }
+    }
+
+    private func showSettings(on page: SettingsPage) {
+        UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.defaultsKey)
+        openSettings()
+        (settingsWindow?.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = SettingsPage.allCases.firstIndex(of: page) ?? 0
+    }
+
+    /// Settings, waiting for this tool's new shortcut.
+    private func setShortcut(for tool: IslandTool) {
+        showSettings(on: .shortcuts)
+        if let action = tool.action { settings.startRecording(action) } else { settings.startRecording(islandKey: tool.key) }
+    }
+
+    /// A tile in the island; those with a page there open it instead.
+    private func use(_ tool: IslandTool) {
+        func run(_ name: String) {
+            if let command = SystemCommand.all.first(where: { $0.name == name }) { model.run(command) }
+        }
+        switch tool {
+        case .timer, .music, .files, .claudeCode, .system, .disks, .keepAwake: break
+        case .explain: explainSelection()
+        case .menus: model.showAgain(.command(LauncherModel.menuPage))
+        case .askClaude: showAsk()
+        case .dictate: model.dictate()
+        case .copyText: copyTextFromScreen()
+        case .askArea: askAboutArea()
+        case .pickColor: model.pickColor()
+        case .clipboard: model.showAgain(.clipboard)
+        case .snippets: model.showAgain(.snippets)
+        case .convert: model.showAgain(.command(LauncherModel.convertPage))
+        case .download: model.showAgain(.command(LauncherModel.downloadPage))
+        case .darkMode: run("Toggle Dark Mode")
+        case .microphone: run("Toggle Microphone")
+        case .sleepDisplays: run("Sleep Displays")
+        case .lock: run("Lock Screen")
+        }
+    }
+
+    /// The page behind a card in the island.
+    private func showActivity(_ kind: Island.Activity.Kind) {
+        switch kind {
+        case .convert: model.showAgain(.command(LauncherModel.convertPage))
+        case .download: model.showAgain(.command(LauncherModel.downloadPage))
+        case .awake: model.showAgain(.command(LauncherModel.awakePage))
+        case .focus, .rest:
+            showPanel()
+            model.query = kind == .rest ? "break" : "focus"
+        case .over, .claude, .music, .shelf: break
+        }
     }
 
     /// Opening Hop again (from Finder, Spotlight or Launchpad) while it's running shows
@@ -274,10 +467,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var taken: [String] = []
         for (index, (key, shortcut)) in Bindings.load().shortcuts.sorted(by: { $0.key < $1.key }).enumerated() {
             let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: UInt32(1000 + index)) { [weak self] in
-                self?.runResult(key)
+                if key.hasPrefix(IslandTool.keyPrefix) { self?.runIsland(key) } else { self?.runResult(key) }
             }
             if let hotKey { resultHotKeys[key] = hotKey } else { taken.append(shortcut.display) }
         }
+        island.model.shortcuts = IslandTool.shortcuts()
         if !taken.isEmpty { HopLog.shared.error("Shortcuts another app has: \(taken.joined(separator: ", "))") }
     }
 
@@ -655,6 +849,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startFocus(minutes: minutes, label: session.label, space: space, planned: session.planned)
     }
 
+    /// Eclipse, opened after the session started, is told of it too.
+    @objc private func appOpened(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.bundleIdentifier.map(Eclipse.bundleIDs.contains) == true,
+              Integrations.isOn(.eclipse), EclipseControl.blocksSites else { return }
+        focus.eclipseOpened()
+    }
+
+    @objc private func eclipseFocusEnded(_ note: Notification) { focus.eclipseEnded(isReplaced: note.name.rawValue == Eclipse.focusReplaced) }
+
     @objc private func endFocusFromMenu() { focus.finish() }
 
     @objc private func cancelFocusFromMenu() { focus.cancel() }
@@ -859,6 +1062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if Build.isDev {
             menu.addItem(withTitle: Build.description, action: nil, keyEquivalent: "").isEnabled = false
             menu.addItem(setupPreviews.menuItem())
+            menu.addItem(setupPreviews.islandItem(island))
             menu.addItem(.separator())
         }
         errorItem = menu.addItem(withTitle: "Explain Error", action: #selector(explainErrorFromMenu), keyEquivalent: "")
@@ -1050,7 +1254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-private extension String {
+extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 

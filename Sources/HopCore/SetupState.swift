@@ -40,6 +40,10 @@ public struct SetupState: Equatable, Sendable {
     public var launcherIsCommandSpace = false
     public var launchAtLogin = false
     public var autoUpdate = false
+    /// Without a camera notch there's no island, and setup doesn't bring it up.
+    public var hasNotch = true
+    public var showsIsland = true
+    public var islandOpensOnHover = false
     public var integrations: [Integration] = []
     public var integrationsOff: Set<Integration> = []
     public var projectsFolder = "~/Developer"
@@ -94,8 +98,11 @@ public struct SetupState: Equatable, Sendable {
         both.spotlightHasCommandSpace = true
         var free = ready
         free.launcherIsCommandSpace = false
+        var noNotch = new
+        noNotch.hasNotch = false
         return [
-            ("New Mac", new), ("New Mac Without Homebrew", noHomebrew),
+            ("New Mac", new), ("New Mac Without a Notch", noNotch),
+            ("New Mac Without Homebrew", noHomebrew),
             ("Claude Code Signed Out", signedOut), ("Waiting for a Relaunch", relaunch),
             ("Permissions Turned Off", denied), ("\u{2318}Space: Hop and Spotlight Both Have It", both),
             ("\u{2318}Space: Free", free), ("Everything Set Up", ready),

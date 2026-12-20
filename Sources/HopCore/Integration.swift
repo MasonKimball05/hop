@@ -32,7 +32,7 @@ public enum Integration: String, CaseIterable, Sendable {
     public var adds: String {
         switch self {
         case .daybook: "Today\u{2019}s events and tasks, \u{201C}task \u{2026}\u{201D} and \u{201C}log \u{2026}\u{201D}, due dates from a syllabus, focus time logged, the morning brief"
-        case .eclipse: "Tabs, Spaces, history and notes from the main search; ask Claude about the page you\u{2019}re reading"
+        case .eclipse: "Tabs, Spaces, history and notes from the main search; ask Claude about the page you\u{2019}re reading; control what it\u{2019}s playing"
         case .library: "Search your shelf library and play it in Media Player: \u{201C}play \u{2026}\u{201D}"
         case .jobTracker: "Follow-ups due and new jobs, from Job Tracker"
         case .homebase: "Start, stop and restart the apps homebase runs"

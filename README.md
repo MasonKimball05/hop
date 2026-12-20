@@ -9,10 +9,10 @@ Hop works on its own. It also works with a few other apps and servers (Daybook, 
 a shelf library, Job Tracker, homebase, Wort, Sweep), and each one's commands appear only when it's on
 the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
 
-The first time it runs, **Welcome to Hop** goes through four steps: what Ask Claude needs
+The first time it runs, **Welcome to Hop** goes through five steps: what Ask Claude needs
 (Claude Code installed and signed in, Screen Recording, Accessibility), optional extras
 (the microphone, notifications, folders, the integrations found, automatic updates), your
-shortcut and theme, and a few things to try. It's in the menu bar and the launcher to
+shortcut and theme, the island and how it works (on a Mac with a camera notch), and a few things to try. It's in the menu bar and the launcher to
 open again. To see every setup and update window in every state, use **Setup Screens** in
 Hop Dev's menu (`make dev`): they show made-up values and change nothing.
 
@@ -87,6 +87,21 @@ unexpectedly, it offers to report that the next time it opens.
   Claude about a file**. On clipboard entries and snippets, ⌘K has Claude **fix the
   grammar, shorten, summarize, translate or explain** the text; the result opens in Ask
   Claude, ready for Paste into App.
+- **The island** (on a Mac with a camera notch; Settings ▸ Island): what's going on sits beside
+  the camera in your theme's color, messages drop out of it, and a click or a scroll down opens
+  it for search, cards for what's running, and tools. Right-click a tool to give it a shortcut.
+  It hides while an app is full screen, and what's beside the camera takes
+  only the side of the menu bar that's free. (Seeing other apps' icons needs Accessibility;
+  without it, only a symbol shows, on the left.) The arrow
+  beside its gear, or scrolling up on it, tucks it into the notch until you open it
+  or start something in Hop.
+  - **Music**: what's playing in Music, Spotify and (with a version that offers it) Eclipse's
+    tabs, with its cover and buttons. macOS asks once for each app, when you first press one.
+  - **Files**: drag a file anywhere and the island opens to keep it, convert it or ask Claude
+    about it. Hop remembers where kept files are; it doesn't move or copy them.
+  - **Claude Code**: which sessions are working, finished or need you, from the small status
+    files in `~/.claude/sessions`. Hop doesn't read the conversations.
+  - **Timer, System, Disks and Keep Awake** have pages of their own.
 - **Launch apps** with fuzzy search: "vsc" finds Visual Studio Code. Apps you open
   often rise to the top.
 - **Ask Claude about your screen** (**⌥⇧ Space**, or `ask how do I export this` in the
@@ -114,7 +129,8 @@ unexpectedly, it offers to report that the next time it opens.
     Eclipse) switches Eclipse to that Space, and back when the session ends. A group of apps
     for focus sessions can be named for a Space, and a session started in Eclipse (⌘T ▸
     *Start Focus Session…*) brings up its apps in Hop too. With an Eclipse that takes Hop's
-    focus commands, a session started in Hop also has Eclipse keep distracting sites away.
+    focus commands, a session started in Hop also has Eclipse keep distracting sites away, and
+    ending it in Eclipse ends it in Hop. One you start in Eclipse yourself is left alone.
   - **News in the menu bar:** when a page Eclipse watches changes, or a Live Folder gets new
     items, the hare turns blue and the menu lists them; click one to open it.
 

@@ -48,6 +48,38 @@ final class SetupPreviews: NSObject {
         return item
     }
 
+    /// The island with made-up things going on. Comes after `menuItem()`, which starts the list over.
+    func islandItem(_ island: IslandController) -> NSMenuItem {
+        let menu = NSMenu()
+        let focus = Island.Activity(.focus, "Essay", value: "24:10", progress: 0.42)
+        let convert = Island.Activity(.convert, "Trip.mov to MP4", value: "64%", progress: 0.64)
+        let music = Island.Activity(.music, "Fertile Aberrants", detail: "Gareth Coker")
+        let claude = Island.Activity(.claude, "hop", detail: "Running the tests", value: "6 min")
+        add("Nothing Going On", to: menu) { _ in island.set([]) }
+        add("Music Playing", to: menu) { _ in island.set([music]) }
+        add("A Player Refusing", to: menu) { _ in
+            if !island.say("Eclipse\u{2019}s window is closed. Open it to play this", symbol: "exclamationmark.circle") { Toast.show("The island isn\u{2019}t showing", symbol: "eye") }
+        }
+        add("Focus Running", to: menu) { _ in island.set([focus]) }
+        add("Converting", to: menu) { _ in island.set([convert]) }
+        add("Four Things at Once", to: menu) { _ in island.set([music, focus, convert, claude]) }
+        menu.addItem(.separator())
+        add("A Message", to: menu) { _ in
+            if !island.say("Made \u{201C}Trip.mp4\u{201D}", symbol: "checkmark.circle.fill") { Toast.show("The island isn\u{2019}t showing", symbol: "eye") }
+        }
+        add("What\u{2019}s Next?", to: menu) { _ in
+            func choice(_ title: String, _ symbol: String) -> FocusNextPanel.Choice {
+                .init(title: title, symbol: symbol) { Toast.show("Preview: this would start it", symbol: "eye") }
+            }
+            _ = island.offer("Focus done on Essay: 25 min", symbol: "checkmark.circle.fill", choices: [
+                choice("5 min Break", "cup.and.saucer.fill"), choice("10 More Minutes", "plus"), choice("Focus on Essay for 25 min", "arrow.clockwise")])
+        }
+        let item = NSMenuItem(title: "Island", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: nil)
+        item.submenu = menu
+        return item
+    }
+
     private func add(_ title: String, to menu: NSMenu, _ action: @escaping (SetupPreviews) -> Void) {
         let item = menu.addItem(withTitle: title, action: #selector(open(_:)), keyEquivalent: "")
         item.target = self

@@ -17,6 +17,8 @@ final class FocusTimer {
         var returnTo: String? = nil
         /// Eclipse was asked to keep distracting sites away until it ends.
         var blocksSites: Bool? = nil
+        /// Eclipse was only asked partway through, in whole minutes, so its own may end after.
+        var joinedLate: Bool? = nil
         /// A break, not a session: never logged or learned from.
         var isBreak: Bool? = nil
         /// How long "Again" is, in minutes: the length first asked for, not the "10 more".
@@ -30,6 +32,9 @@ final class FocusTimer {
         var defaults = UserDefaults.standard
         var log = FocusLogStore(file: FocusLogStore.defaultFile)
         var chime: @MainActor () -> Void = { NSSound(named: "Glass")?.play() }
+        var eclipse: @MainActor (EclipseControl.FocusStep) -> Void = { EclipseControl.focus($0) }
+        var isEclipseOpen: @MainActor () -> Bool = { EclipseControl.isRunning }
+        var joinEclipse: @MainActor (@escaping @MainActor () -> Int?) -> Void = { EclipseControl.joinFocus($0) }
     }
 
     private(set) var session: Session?
@@ -64,14 +69,22 @@ final class FocusTimer {
     /// `blocksSites`: has Eclipse keep distracting sites away too. `planned`: how long
     /// "Again" is, when that isn't `minutes`.
     func start(minutes: Int, label: String?, space: (name: String, returnTo: String?)? = nil, blocksSites: Bool = false, planned: Int? = nil) {
-        if session != nil { finish(at: .now, quietly: session?.isResting == true) }
+        var returnTo = space?.returnTo, before: String?
+        if let old = session {
+            // Over another: from that one's Space it goes back to where you were before both.
+            if let space, space.name == old.space || space.returnTo == old.space { returnTo = old.returnTo }
+            if space == nil { before = old.returnTo }
+            // Eclipse's own is replaced, so there's nothing to end or go back from first.
+            finish(at: .now, quietly: old.isResting, tellsEclipse: !blocksSites, goesBack: space == nil && !blocksSites)
+        }
+        if returnTo == space?.name { returnTo = nil }
         let now = Date.now
         begin(Session(label: label, start: now, end: now.addingTimeInterval(TimeInterval(minutes * 60)),
-                      space: space?.name, returnTo: space?.returnTo, blocksSites: blocksSites, planned: planned ?? minutes))
+                      space: space?.name, returnTo: returnTo, blocksSites: blocksSites, planned: planned ?? minutes))
         if blocksSites {
-            EclipseControl.startFocus(minutes: minutes, space: space?.name)
-        } else if let space, let link = Eclipse.spaceLink(space.name) {
-            EclipseControl.open(link)
+            setup.eclipse(.start(minutes: minutes, space: space?.name ?? before))
+        } else if let space {
+            setup.eclipse(.space(space.name))
         }
         let place = space.map { " \u{00B7} Eclipse is on \($0.name)" } ?? ""
         Toast.show("Focus\(label.map { " on \($0)" } ?? ""): \(Focus.length(minutes))\(place)", symbol: "timer")
@@ -86,6 +99,27 @@ final class FocusTimer {
         Toast.show("Break: \(Focus.length(minutes))", symbol: "cup.and.saucer.fill")
     }
 
+    /// Eclipse was opened (or opened again) while a session is on: it keeps sites away for
+    /// what's left of it.
+    func eclipseOpened() {
+        guard var new = session, !new.isResting, remaining > 0 else { return }
+        new.blocksSites = true
+        new.joinedLate = true
+        session = new
+        save()
+        setup.joinEclipse { [weak self] in
+            guard let self, self.session?.start == new.start, self.remaining > 0 else { return nil }
+            return (self.remaining + 59) / 60
+        }
+    }
+
+    /// You ended Eclipse's session there, which Hop's had started: this one ends with it.
+    /// `isReplaced`: by starting your own, which is in the Space you want, so it stays there.
+    func eclipseEnded(isReplaced: Bool = false) {
+        guard let session, !session.isResting, session.blocksSites == true else { return }
+        finish(tellsEclipse: false, goesBack: !isReplaced)
+    }
+
     private func begin(_ new: Session) {
         session = new
         save()
@@ -93,10 +127,11 @@ final class FocusTimer {
     }
 
     /// Ends now (or at `end`) and logs the time spent, to Daybook too when it's here.
-    /// `ranOut`: by itself, so there's an offer of what's next.
-    func finish(at end: Date = .now, quietly: Bool = false, ranOut: Bool = false) {
+    /// `ranOut`: by itself, so there's an offer of what's next. `tellsEclipse`, `goesBack`: see
+    /// `stop`.
+    func finish(at end: Date = .now, quietly: Bool = false, ranOut: Bool = false, tellsEclipse: Bool = true, goesBack: Bool = true) {
         guard let session else { return }
-        stop()
+        stop(tellsEclipse: tellsEclipse, goesBack: goesBack)
         func say(_ text: String, symbol: String = "checkmark.circle.fill") {
             if ranOut { offerNext(session, text) } else { Toast.show(text, symbol: symbol) }
         }
@@ -137,13 +172,17 @@ final class FocusTimer {
         Toast.show(session.isResting ? "Break ended" : "Focus cancelled", symbol: "xmark.circle")
     }
 
-    private func stop() {
+    /// `tellsEclipse`: to end its own too, unless it has, or is about to start another over it.
+    /// `goesBack`: to the Space you were in.
+    private func stop(tellsEclipse: Bool = true, goesBack: Bool = true) {
         ticker?.invalidate()
         ticker = nil
         // Only when ended early: at its time, Eclipse ends its own, and says it's done.
-        if let session, session.blocksSites == true, session.end.timeIntervalSinceNow > 1 { EclipseControl.endFocus() }
+        if let session, session.blocksSites == true, tellsEclipse, session.joinedLate == true || session.end.timeIntervalSinceNow > 1, setup.isEclipseOpen() {
+            setup.eclipse(.end)
+        }
         // Back to the Space you were in, if Eclipse is still open.
-        if let back = session?.returnTo, EclipseControl.isRunning, let link = Eclipse.spaceLink(back) { EclipseControl.open(link) }
+        if goesBack, let back = session?.returnTo, setup.isEclipseOpen() { setup.eclipse(.space(back)) }
         session = nil
         setup.defaults.removeObject(forKey: Self.key)
         onTick(nil, 0)

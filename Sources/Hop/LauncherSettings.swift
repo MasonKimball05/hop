@@ -25,7 +25,7 @@ struct LauncherSettings: View {
                 Text("A double click (one click selects)").tag("double")
             }
             Toggle("Reopen where you left off, within 30 seconds", isOn: $resume)
-            ForEach(bindings.keys.sorted { title($0) < title($1) }, id: \.self) { key in
+            ForEach(bindings.keys.filter { !$0.hasPrefix(IslandTool.keyPrefix) }.sorted { title($0) < title($1) }, id: \.self) { key in
                 HStack {
                     Text(title(key))
                     Spacer()

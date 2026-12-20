@@ -17,8 +17,13 @@ import UserNotifications
 @Observable
 final class WelcomeModel {
     private(set) var state = SetupState()
-    /// Which step is showing: 0 Set Up, 1 Extras, 2 Make It Yours, 3 Try It.
+    enum Step: String { case setUp = "Set Up", extras = "Extras", makeItYours = "Make It Yours", island = "The Island", tryIt = "Try It" }
+
+    /// On a Mac without a notch there's no island to show.
+    var steps: [Step] { [.setUp, .extras, .makeItYours] + (state.hasNotch ? [.island] : []) + [.tryIt] }
+    /// Which of them is showing.
     var step = 0
+    var page: Step { steps[min(step, steps.count - 1)] }
 
     /// The theme and glass setup itself wears: none until Make It Yours is done, then
     /// what was chosen there, on every step.
@@ -84,6 +89,10 @@ final class WelcomeModel {
         }
         now.launchAtLogin = SMAppService.mainApp.status == .enabled
         now.autoUpdate = defaults.bool(forKey: Updater.checkKey) && defaults.bool(forKey: Updater.autoKey)
+        // Not from under the step that's showing, if a display comes or goes.
+        if step < 3 { now.hasNotch = IslandController.notchScreen != nil }
+        now.showsIsland = IslandController.isOn(IslandController.onKey)
+        now.islandOpensOnHover = IslandController.opensOnHover
         Integrations.refresh()
         now.integrations = Integration.allCases.filter(Integrations.isDetected)
         now.integrationsOff = Set(now.integrations.filter { defaults.bool(forKey: $0.offKey) })
@@ -249,6 +258,19 @@ final class WelcomeModel {
         check()
     }
 
+    func setIsland(_ on: Bool) {
+        guard isReal("turn the island \(on ? "on" : "off")") else { return }
+        UserDefaults.standard.set(on, forKey: IslandController.onKey)
+        settings?.islandChanged()
+        check()
+    }
+
+    func setIslandHover(_ on: Bool) {
+        guard isReal("turn opening it with the pointer \(on ? "on" : "off")") else { return }
+        UserDefaults.standard.set(on, forKey: IslandController.hoverKey)
+        check()
+    }
+
     func setIntegration(_ integration: Integration, on: Bool) {
         guard isReal("turn \(integration.name) \(on ? "on" : "off")") else { return }
         UserDefaults.standard.set(!on, forKey: integration.offKey)
@@ -284,6 +306,8 @@ final class WelcomeWindow: NSWindow {
     /// Set while setup waits on a relaunch, so it opens again after it.
     nonisolated static let resumeKey = "welcomeResume"
 
+    static var isOnScreen: Bool { NSApp.windows.contains { $0 is WelcomeWindow && $0.isVisible } }
+
     init(model: WelcomeModel) {
         super.init(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
                    backing: .buffered, defer: false)
@@ -308,16 +332,15 @@ private struct WelcomeView: View {
         model.go(to: step, chosen: .init(theme: themeName, solidity: solidity))
     }
 
-    private static let steps = ["Set Up", "Extras", "Make It Yours", "Try It"]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             stepper
-            switch model.step {
-            case 0: setUp
-            case 1: extras
-            case 2: makeItYours
-            default: tryIt
+            switch model.page {
+            case .setUp: setUp
+            case .extras: extras
+            case .makeItYours: makeItYours
+            case .island: island
+            case .tryIt: tryIt
             }
             footer
         }
@@ -353,25 +376,25 @@ private struct WelcomeView: View {
         }
     }
 
-    private var isOnScreen: Bool { NSApp.windows.contains { $0 is WelcomeWindow && $0.isVisible } }
+    private var isOnScreen: Bool { WelcomeWindow.isOnScreen }
 
-    /// "1 Set Up · 2 Extras · 3 Make It Yours · 4 Try It", each one a button back to it.
+    /// "1 Set Up · 2 Extras · 3 Make It Yours…", each one a button back to it.
     private var stepper: some View {
         HStack(spacing: 6) {
             if model.isPreview {
-                Label("Preview; nothing here is changed", systemImage: "eye")
+                Label("Preview only", systemImage: "eye")
                     .font(.system(size: 11))
                     .foregroundStyle(.purple)
                 Spacer()
             }
-            ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, name in
+            ForEach(Array(model.steps.enumerated()), id: \.element) { index, page in
                 if index > 0 {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
                 }
                 Button {
                     go(to: index)
                 } label: {
-                    Text("\(index + 1)  \(name)")
+                    Text("\(index + 1)  \(page.rawValue)")
                         .font(.system(size: 11, weight: index == model.step ? .semibold : .regular))
                         .foregroundStyle(index == model.step ? .primary : .secondary)
                 }
@@ -627,7 +650,40 @@ private struct WelcomeView: View {
         }
     }
 
-    // MARK: 4. Try It
+    // MARK: 4. The Island
+
+    @ViewBuilder private var island: some View {
+        title("The island", "Hop can live around the camera and show you what\u{2019}s going on.")
+        IslandTour()
+        section("Turn it on") {
+            islandSwitch("Show Hop around the notch",
+                         state.showsIsland ? "It\u{2019}s on now. Point at the notch at the top of your screen, then click it."
+                            : "It\u{2019}s off. Messages show at the bottom of the screen instead.",
+                         isOn: state.showsIsland) { model.setIsland($0) }
+            if state.showsIsland {
+                islandSwitch("Open it by resting the pointer on it", "Without a click. It closes again when the pointer leaves.",
+                             isOn: state.islandOpensOnHover) { model.setIslandHover($0) }
+            }
+            Text("Choose its tools, their shortcuts and what it shows in Settings \u{25B8} Island.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func islandSwitch(_ name: String, _ detail: String, isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { isOn }, set: { set($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 13, weight: .medium))
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .padding(10)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    // MARK: 5. Try It
 
     @ViewBuilder private var tryIt: some View {
         title("Try it", "Press \(Shortcuts.display(.launcher)) anywhere, or click one of these to see what it does.")
@@ -684,7 +740,7 @@ private struct WelcomeView: View {
             }
             Spacer()
             Button("Settings\u{2026}", action: model.openSettings)
-            if model.step < Self.steps.count - 1 {
+            if model.page != .tryIt {
                 Button("Continue") { go(to: model.step + 1) }
                     .buttonStyle(ThemedProminentButtonStyle())
                     .keyboardShortcut(.defaultAction)

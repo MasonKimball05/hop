@@ -11,6 +11,17 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.5.0", items: [
+            "Hop\u{2019}s island, around the camera notch: what\u{2019}s going on sits beside the camera, and messages drop out of it. Click it or scroll down on it for search, what\u{2019}s running and your tools",
+            "Music: see what\u{2019}s playing in Music or Spotify, with its cover, and play, pause, skip or move along in it. Eclipse\u{2019}s tabs show too, with a version of Eclipse that can",
+            "Files: drag one anywhere and the island opens to keep it at hand, convert it or ask Claude about it. Kept files stay where they are, and drag out again",
+            "Claude Code: which sessions are working, which have finished and which need you, and a word when a long one is done",
+            "A timer, Keep Awake, your disks, and how busy the processor, memory and battery are",
+            "Right-click a tool for a shortcut that opens it from any app",
+            "Choose what it shows, how it opens and which tools it has in Settings \u{25B8} Island, or turn it off there",
+            "What sits beside the camera keeps clear of the menus and icons there (with Accessibility allowed). To see more of the menu bar, tuck it into the notch: scroll up on it, or click the arrow beside its gear",
+            "Focus sessions and Eclipse keep in step: ending Hop\u{2019}s session in Eclipse ends it in Hop, one you started in Eclipse yourself is left alone, and Eclipse joins in if you open it partway through. This needs the next version of Eclipse",
+        ]),
         Entry(version: "1.4.0", items: [
             "Dictate anywhere: hold \u{2303}\u{2325}D, talk, and let go; the words go where you\u{2019}re typing, in any app. Tap it instead to keep going until you tap again. Change the keys in Settings \u{25B8} Shortcuts",
             "Convert File: videos to MP4, GIF or just the sound, pictures to JPEG, PNG or HEIC, and smaller copies to send. \u{2318}K \u{25B8} Convert\u{2026} on a file works too. Video and sound need ffmpeg (brew install ffmpeg)",
@@ -68,7 +79,7 @@ public enum WhatsNew {
             "\u{2318}C copies a result, \u{2318}\u{21A9} does its second action, \u{2191} brings back your last search, \u{2318}Z undoes a delete, and \u{2318}/ lists every key",
             "Drag files and apps out of the launcher; typos are forgiven; the launcher opens on the display you\u{2019}re working on",
             "Settings has tabs, and wears your theme and glass, so you see a change as you make it",
-            "Make your own themes: Settings \u{25B8} General \u{25B8} New, with a name and your own gradient and highlight colours; save as many as you like",
+            "Make your own themes: Settings \u{25B8} General \u{25B8} New, with a name and your own gradient and highlight colors; save as many as you like",
             "The launcher reopens where you left it if you closed it in the last 30 seconds without choosing anything",
             "Pin clips in clipboard history so they stay at the top, and Paste as Plain Text drops a copy\u{2019}s formatting",
             "Setup in three steps: what Ask Claude needs, then your shortcut, theme and glass, then a few things to try",

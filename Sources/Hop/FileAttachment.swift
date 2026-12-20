@@ -14,6 +14,13 @@ enum FileAttachment {
         let errorDescription: String?
     }
 
+    /// Whether it's a kind `read` takes, without opening it.
+    static func canRead(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return [.image, .pdf, .text, .sourceCode, .json].contains { type.conforms(to: $0) } || documents.contains(url.pathExtension.lowercased())
+    }
+    private static let documents: Set<String> = ["doc", "docx", "rtf", "rtfd", "odt", "html", "htm", "webarchive"]
+
     static func read(_ url: URL) throws(Failure) -> Content {
         let type = UTType(filenameExtension: url.pathExtension) ?? .data
         if type.conforms(to: .image) {
@@ -43,7 +50,6 @@ enum FileAttachment {
         }
         // Word, RTF, HTML and OpenDocument, through AppKit's document readers. Only these:
         // the readers take any file as plain text, so a program would come out as junk.
-        let documents: Set<String> = ["doc", "docx", "rtf", "rtfd", "odt", "html", "htm", "webarchive"]
         if documents.contains(url.pathExtension.lowercased()),
            let document = try? NSAttributedString(url: url, options: [:], documentAttributes: nil), !document.string.isEmpty {
             return .text(document.string)

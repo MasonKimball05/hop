@@ -9,6 +9,8 @@ import SwiftUI
 final class DictateAnywhere {
     /// Pastes what was said.
     var insert: (String) -> Void = { _ in }
+    /// Shows the words in the island (false when it can't); nil once it's over.
+    var island: (Words?) -> Bool = { _ in false }
     private(set) var isOn = false
 
     private let dictation = Dictation()
@@ -85,14 +87,21 @@ final class DictateAnywhere {
         escape = nil
         panel?.orderOut(nil)
         panel = nil
+        _ = island(nil)
     }
 
-    /// The words as they come, at the bottom of the screen. It never takes the keyboard,
+    /// The words as they come, in the island or at the bottom of the screen. It never takes the keyboard,
     /// so the app you're typing in keeps it.
     private func show() {
+        if !island(words) { showPanel() }
+    }
+
+    func showPanel() {
+        guard isOn, panel == nil else { return }
         let size = NSSize(width: 460, height: 84)
         let shown = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-        shown.contentView = NSHostingView(rootView: DictationView(words: words))
+        shown.contentView = NSHostingView(rootView: DictationView(words: words)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)))
         shown.isOpaque = false
         shown.backgroundColor = .clear
         shown.level = .statusBar
@@ -107,7 +116,7 @@ final class DictateAnywhere {
     }
 }
 
-private struct DictationView: View {
+struct DictationView: View {
     let words: DictateAnywhere.Words
 
     var body: some View {
@@ -130,6 +139,5 @@ private struct DictationView: View {
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 }

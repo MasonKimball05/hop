@@ -13,6 +13,10 @@ import Testing
         let log: FocusLogStore
         var offers: [(FocusTimer.Session, String)] = []
         var chimes = 0
+        /// What Eclipse was asked to do, were it open.
+        var eclipse: [EclipseControl.FocusStep] = []
+        var isEclipseOpen = false
+        var minutesLeft: (@MainActor () -> Int?)?
         lazy var timer = make()
 
         init() {
@@ -21,7 +25,9 @@ import Testing
         }
 
         func make() -> FocusTimer {
-            let timer = FocusTimer(setup: .init(defaults: defaults, log: log, chime: { [weak self] in self?.chimes += 1 }))
+            let timer = FocusTimer(setup: .init(defaults: defaults, log: log, chime: { [weak self] in self?.chimes += 1 },
+                                                 eclipse: { [weak self] in self?.eclipse.append($0) }, isEclipseOpen: { [weak self] in self?.isEclipseOpen == true },
+                                                 joinEclipse: { [weak self] in self?.minutesLeft = $0 }))
             timer.offerNext = { [weak self] in self?.offers.append(($0, $1)) }
             return timer
         }
@@ -63,6 +69,90 @@ import Testing
             h.timer.finish()
             #expect(h.offers.isEmpty && h.timer.session == nil)
         }
+    }
+
+    /// Eclipse replaces its own, so there's no end that could arrive after the start.
+    @Test func startingOverAnotherEndsNothingInEclipse() {
+        withHarness { h in
+            h.isEclipseOpen = true
+            h.timer.start(minutes: 25, label: "essay", space: ("Writing", "Home"), blocksSites: true)
+            h.timer.start(minutes: 50, label: "calc", space: ("School", "Writing"), blocksSites: true)
+            #expect(h.eclipse == [.start(minutes: 25, space: "Writing"), .start(minutes: 50, space: "School")])
+            #expect(h.timer.session?.returnTo == "Home") // not the Space of the one before
+            h.eclipse = []
+            h.timer.start(minutes: 10, label: nil, blocksSites: true) // nowhere of its own: back first
+            #expect(h.eclipse == [.start(minutes: 10, space: "Home")])
+            h.eclipse = []
+            h.timer.finish()
+            #expect(h.eclipse == [.end])
+        }
+    }
+
+    @Test func withoutBlockingTheOldOneIsEnded() {
+        withHarness { h in
+            h.isEclipseOpen = true
+            h.timer.start(minutes: 25, label: "essay", space: ("Writing", "Home"), blocksSites: true)
+            h.eclipse = []
+            h.timer.start(minutes: 25, label: "essay", space: ("Writing", nil))
+            #expect(h.eclipse == [.end, .space("Writing")] && h.timer.session?.returnTo == "Home")
+            h.eclipse = []
+            h.timer.start(minutes: 25, label: nil)
+            #expect(h.eclipse == [.space("Home")])
+        }
+    }
+
+    @Test func eclipseOpenedLaterJoinsIn() throws {
+        try withHarness { h in
+            h.timer.eclipseOpened()
+            #expect(h.minutesLeft == nil) // no session
+            h.timer.rest(minutes: 5)
+            h.timer.eclipseOpened()
+            #expect(h.minutesLeft == nil) // a break
+            h.timer.start(minutes: 25, label: "calc")
+            h.timer.eclipseOpened()
+            let left = try #require(h.minutesLeft)
+            #expect(left() == 25 && h.timer.session?.blocksSites == true)
+            h.isEclipseOpen = true
+            h.timer.finish()
+            #expect(h.eclipse == [.end] && left() == nil)
+            h.timer.start(minutes: 25, label: "calc")
+            #expect(left() == nil) // another session
+        }
+    }
+
+    /// Ended there, or replaced with one of your own: logged, and Eclipse isn't told what it
+    /// just said. Only an ended one goes back to where you were.
+    @Test(arguments: [false, true]) func endingItInEclipseEndsItHere(isReplaced: Bool) throws {
+        try withHarness { h in
+            h.isEclipseOpen = true
+            try h.save(.init(label: "essay", start: .now - 600, end: .now + 900, space: "Writing", returnTo: "Home", blocksSites: true))
+            h.timer.eclipseEnded(isReplaced: isReplaced)
+            #expect(h.timer.session == nil && h.eclipse == (isReplaced ? [] : [.space("Home")]) && h.offers.isEmpty)
+            #expect(h.log.load().entries.map(\.label) == ["essay"])
+        }
+    }
+
+    @Test(arguments: [false, true]) func whatEclipseDidntStartGoesOn(isReplaced: Bool) {
+        withHarness { h in
+            h.timer.eclipseEnded(isReplaced: isReplaced) // no session
+            #expect(h.timer.session == nil && h.chimes == 0)
+            h.timer.start(minutes: 25, label: "calc") // keeps nothing away
+            h.timer.eclipseEnded(isReplaced: isReplaced)
+            #expect(h.timer.session?.label == "calc")
+            h.timer.rest(minutes: 5)
+            h.timer.eclipseEnded(isReplaced: isReplaced)
+            #expect(h.timer.session?.isResting == true && h.eclipse.isEmpty)
+        }
+    }
+
+    @Test func stepsForEclipseGoInOrder() async {
+        var log: [Int] = []
+        await withCheckedContinuation { done in
+            EclipseControl.inOrder { try? await Task.sleep(for: .milliseconds(60)); log.append(1) }
+            EclipseControl.inOrder { log.append(2) }
+            EclipseControl.inOrder { log.append(3); done.resume() }
+        }
+        #expect(log == [1, 2, 3])
     }
 
     @Test func aBreakRemembersWhatToGoBackTo() throws {
