@@ -175,10 +175,6 @@ extension LauncherModel {
             return
         }
         hide()
-        if let player = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.masonkimball.MediaPlayer") {
-            NSWorkspace.shared.open([file], withApplicationAt: player, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        } else {
-            NSWorkspace.shared.open(file)
-        }
+        MediaPlayerApp.play(file)
     }
 }

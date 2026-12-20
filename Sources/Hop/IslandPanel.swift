@@ -7,6 +7,8 @@ import SwiftUI
 final class IslandController {
     static let messagesKey = "island.messages", messageTimeKey = "island.messageTime", tapKey = "island.tap", waitKey = "island.hoverWait", dragKey = "island.openOnDrag"
     static let onKey = "island.on", hoverKey = "island.hover", fullScreenKey = "island.hideInFullScreen"
+    /// Whether what's beside the camera keeps clear of the menus and icons there.
+    static let fitsKey = "island.fitsMenuBar"
     /// On unless it's been turned off.
     static func isOn(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
     static var opensOnHover: Bool { UserDefaults.standard.bool(forKey: hoverKey) }
@@ -32,6 +34,9 @@ final class IslandController {
     var mayShow = Bundle.main.bundleURL.pathExtension == "app"
     private var notch = CGRect.zero
     private var monitors: [Any] = []
+    /// Only while it's put away.
+    private var returning: Any?
+    private var swipe = Swipe()
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var hover: Task<Void, Never>?
     /// Opened with a shortcut, so it stays up even where it would hide.
@@ -60,9 +65,15 @@ final class IslandController {
         model.isPointed = false
         model.isLifted = false
         model.stage = model.wanted
+        if !Self.isOn(Self.fitsKey) {
+            menuBar.stop()
+            room = .open
+        } else {
+            if room == .open { room = Island.unseen } // just turned on, so not measured yet
+            if mayShow { menuBar.watch(notch, on: screen) }
+        }
         model.room = room
         fit(roomy: false)
-        if mayShow { menuBar.watch(notch, on: screen) }
         showOrHide()
     }
 
@@ -214,12 +225,53 @@ final class IslandController {
         restage()
     }
 
-    /// Up closes what's open, and puts away what isn't.
-    func scrolled(down: Bool) {
-        if down { return open() }
-        if model.isOpen { return close() }
-        // A mouse's wheel turns several times for what was meant as one.
-        if closedAt.duration(to: .now) > .milliseconds(600) { tuck() }
+    /// The mouse went down. True if that opened it, which it does when it's closed and the
+    /// pointer is where it is, or is about to be. Not left to a tap on the drawing: one that
+    /// moves a little, or lands on a part still growing, isn't a tap.
+    func pressed() -> Bool {
+        guard !model.isOpen, model.words == nil, model.message == nil, model.drop == nil, isUnderPointer else { return false }
+        open()
+        return model.isOpen || model.message != nil
+    }
+
+    /// Up or right closes what's open, and puts away what isn't. Left brings that back.
+    func swiped(_ way: Swipe.Way) {
+        switch way {
+        case .down: open()
+        case .left:
+            guard model.isTucked, !model.isOpen else { return }
+            model.isTucked = false
+            restage()
+        case .up, .right:
+            if model.isOpen { return close() }
+            // Easily done by accident, so not when there's nothing to put away: what came
+            // up later would be missing.
+            if way == .right, model.wanted == .rest { return }
+            // A mouse's wheel turns several times for what was meant as one.
+            if closedAt.duration(to: .now) > .milliseconds(600) { tuck() }
+        }
+    }
+
+    /// While it's put away, a swipe left counts where its side was too: the pointer is still
+    /// there after a swipe right, but the window isn't.
+    private func watchForReturn() {
+        let isNeeded = model.isTucked && !model.isOpen && panel?.isVisible == true
+        if !isNeeded, let returning {
+            NSEvent.removeMonitor(returning)
+            self.returning = nil
+        } else if isNeeded, returning == nil {
+            swipe = Swipe()
+            returning = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, self.isWhereSideWas(self.pointerAt()), self.swipe.follow(event) == .left else { return }
+                    self.swiped(.left)
+                }
+            }
+        }
+    }
+
+    func isWhereSideWas(_ pointer: CGPoint) -> Bool {
+        Island.isOn(pointer, size: Island.size(.beside, notch: notch.size, room: room), notch: notch, shift: Island.shift(.beside, room: room))
     }
 
     func close() {
@@ -310,6 +362,7 @@ final class IslandController {
     /// first and the window follows, so the window itself is never what's animated.
     private func restage() {
         measure()
+        watchForReturn()
         let next = model.wanted, lifted = model.wantsLift
         guard let panel, next != model.stage || lifted != model.isLifted || room != model.room else { return }
         change += 1
@@ -334,7 +387,7 @@ final class IslandController {
 
     /// Only worth keeping up with the menu bar while there's something beside the camera, or
     /// about to be.
-    private func measure() { menuBar.isNeeded = panel?.isVisible == true && (model.wanted == .beside || model.isPointed) }
+    private func measure() { menuBar.isNeeded = Self.isOn(Self.fitsKey) && panel?.isVisible == true && (model.wanted == .beside || model.isPointed) }
 
     private func fit(roomy: Bool) {
         panel?.place(Island.window(model.size, notch: notch, shift: model.shift, roomy: roomy), around: notch.midX)
@@ -384,7 +437,8 @@ final class IslandController {
             self?.restage()
         }
         panel.host.pointerMoved = { [weak self] in self?.lookForPointer() }
-        panel.host.scrolled = { [weak self] in self?.scrolled(down: $0) }
+        panel.pressed = { [weak self] in self?.pressed() ?? false }
+        panel.host.swiped = { [weak self] in self?.swiped($0) }
         self.panel = panel
         model.open = { [weak self] in self?.open() }
         model.close = { [weak self] in self?.close() }
@@ -394,8 +448,10 @@ final class IslandController {
 
         // A click anywhere else closes it, in another app or in Hop.
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
-        if let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+        if let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] event in
+            let isLeft = event.type == .leftMouseDown && !event.modifierFlags.contains(.control)
+            // Where it's still growing there's nothing drawn yet, and the click goes to what's behind.
+            MainActor.assumeIsolated { if let self, !(isLeft && self.pressed()) { self.close() } }
         }) { monitors.append(outside) }
         if let own = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
             MainActor.assumeIsolated { if let self, event.window !== self.panel { self.close() } }
@@ -418,6 +474,8 @@ final class IslandController {
         messageEnd?.cancel()
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors = []
+        if let returning { NSEvent.removeMonitor(returning) }
+        returning = nil
         observers.forEach { $0.removeObserver($1) }
         observers = []
         panel?.orderOut(nil)
@@ -503,6 +561,7 @@ final class IslandController {
 final class IslandPanel: NSPanel {
     let host: IslandHost
     let catcher = FileCatcher()
+    var pressed: () -> Bool = { false }
     /// Bigger than the island ever gets.
     private static let canvas = NSSize(width: 720, height: 560)
 
@@ -533,6 +592,12 @@ final class IslandPanel: NSPanel {
         setFrame(frame, display: true)
     }
 
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !event.modifierFlags.contains(.control), pressed() { return }
+        if event.type == .scrollWheel, host.follow(event) { return }
+        super.sendEvent(event)
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     // macOS would move it down, out of the menu bar.
@@ -542,9 +607,10 @@ final class IslandPanel: NSPanel {
 final class IslandHost: NSHostingView<IslandView> {
     /// The pointer came, moved or went.
     var pointerMoved: () -> Void = {}
-    /// Scrolled down (true) or up.
-    var scrolled: (Bool) -> Void = { _ in }
-    private var travelled = 0.0
+    var swiped: (Swipe.Way) -> Void = { _ in }
+    private var swipe = Swipe()
+    /// Not acted on yet, in case it's for a list.
+    private var upOrDown: Swipe.Way?
 
     required init(rootView: IslandView) {
         super.init(rootView: rootView)
@@ -580,17 +646,32 @@ final class IslandHost: NSHostingView<IslandView> {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        // One gesture opens or closes it once; what's left of its momentum does nothing.
-        guard event.momentumPhase.isEmpty else { return }
-        if event.phase == .began { travelled = 0 }
-        let way = event.isDirectionInvertedFromDevice ? event.scrollingDeltaY : -event.scrollingDeltaY
-        let before = travelled
-        travelled += way
+        // Only what a list on the page didn't want gets here.
+        if let upOrDown { swiped(upOrDown) }
+        upOrDown = nil
+    }
+
+    /// Sees every swipe first, as a list would keep the sideways ones too. True if it's done with.
+    func follow(_ event: NSEvent) -> Bool {
+        upOrDown = nil
+        let way = swipe.follow(event)
+        if way == .left || way == .right { swiped(way!) } else { upOrDown = way }
+        return swipe.way == .left || swipe.way == .right
+    }
+}
+
+extension Swipe {
+    /// The way it goes, once for each swipe, or for each turn of a mouse's wheel.
+    mutating func follow(_ event: NSEvent) -> Way? {
+        // What's left of its momentum does nothing.
+        guard event.momentumPhase.isEmpty else { return nil }
+        let sign = event.isDirectionInvertedFromDevice ? 1.0 : -1.0, x = event.scrollingDeltaX * sign, y = event.scrollingDeltaY * sign
         if event.phase.isEmpty { // a mouse wheel
-            travelled = 0
-            if way != 0 { scrolled(way > 0) }
-        } else if abs(before) < 18, abs(travelled) >= 18 {
-            scrolled(travelled > 0)
+            begin()
+            guard x != 0 || y != 0 else { return nil }
+            return abs(x) > abs(y) ? (x > 0 ? .right : .left) : (y > 0 ? .down : .up)
         }
+        if event.phase == .began { begin() }
+        return move(x: x, y: y)
     }
 }

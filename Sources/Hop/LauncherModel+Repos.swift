@@ -208,6 +208,10 @@ extension LauncherModel {
     /// without WezTerm, Terminal opens the folder.
     private func openTerminal(at url: URL) {
         hide()
+        Self.openTerminal(at: url)
+    }
+
+    static func openTerminal(at url: URL) {
         let wezterm = Self.wezterm
         guard FileManager.default.isExecutableFile(atPath: wezterm) else {
             NSWorkspace.shared.open([url], withApplicationAt: URL(filePath: "/System/Applications/Utilities/Terminal.app"),

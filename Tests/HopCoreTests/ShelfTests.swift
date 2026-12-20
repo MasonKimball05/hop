@@ -40,6 +40,28 @@ import Testing
         #expect(ClaudeSession(json: Data("{}".utf8)) == nil)
     }
 
+    @Test func opensItsOwnSession() throws {
+        func link(_ host: String, _ entry: String = "claude-desktop") throws -> String? {
+            ClaudeSession(json: try JSONSerialization.data(withJSONObject: ["pid": 42, "sessionId": "a", "cwd": "/x", "status": "idle", "entrypoint": entry, "hostSessionId": host]))?.link?.absoluteString
+        }
+        let id = "local_626a4f58-39ed-47a1-a72d-0f6fa337de5b"
+        #expect(try link(id) == "claude://code/continue?session=\(id)")
+        #expect(try link(id, "cli") == nil && link("last") == nil && link("local_x&folder=/") == nil)
+    }
+
+    @Test func groupedByWhatTheyreDoing() throws {
+        let all = try [#require(try session("a", "idle", at: 1)), #require(try session("b", "busy", at: 5)), #require(try session("c", "idle", at: 9)), #require(try session("d", "waiting", at: 2))]
+        let groups = ClaudeSession.groups(all)
+        #expect(groups.map(\.name) == ["Needs you", "Working", "Finished"] && groups.map { $0.sessions.map(\.id) } == [["d"], ["b"], ["c", "a"]])
+        // One group needs no heading.
+        #expect(ClaudeSession.headings(all) == 3 && ClaudeSession.headings([all[0], all[2]]) == 0 && ClaudeSession.headings([]) == 0)
+        let later = Date(timeIntervalSince1970: 5 + 360)
+        #expect(all[0].words(now: later, isUnderHeading: true) == "6 min ago" && all[1].words(now: later, isUnderHeading: true) == "6 min")
+        // A long list scrolls instead of going down the screen.
+        #expect(Island.sessionsHeight(2, headings: 0) == 94 && Island.sessionsHeight(2, headings: 2) == 138)
+        #expect(Island.sessionsHeight(7, headings: 0) == Island.sessionsHeight(40, headings: 3))
+    }
+
     @Test func tellsWhenALongOneIsDone() throws {
         let busy = try #require(try session("a", "busy", at: 1000)), again = try #require(try session("a", "busy", at: 1020))
         let quick = try #require(try session("a", "idle", at: 1010)), done = try #require(try session("a", "idle", at: 1040)), needs = try #require(try session("a", "waiting", at: 1001))

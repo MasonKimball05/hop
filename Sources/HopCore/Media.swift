@@ -113,6 +113,43 @@ public struct Media: Equatable, Sendable, Identifiable {
     }
 }
 
+/// How a player goes through its songs, and whether the one it's on is a favorite. Nil for
+/// what it doesn't say.
+public struct PlayModes: Equatable, Sendable {
+    public enum Repeat: String, Sendable { case off, all, one }
+    public enum Change: Equatable, Sendable { case shuffle(Bool), repeats(Repeat), favorite(Bool) }
+
+    public var shuffles: Bool?
+    public var repeats: Repeat?
+    public var isFavorite: Bool?
+    /// The song `isFavorite` is about.
+    public var track: String?
+
+    public init(shuffles: Bool? = nil, repeats: Repeat? = nil, isFavorite: Bool? = nil, track: String? = nil) {
+        self.shuffles = shuffles
+        self.repeats = repeats
+        self.isFavorite = isFavorite
+        self.track = track
+    }
+
+    /// What its button does next. Spotify only lets other apps turn repeat on or off.
+    public static func next(after now: Repeat, in source: Media.Source) -> Repeat {
+        switch now {
+        case .off: .all
+        case .all: source == .music ? .one : .off
+        case .one: .off
+        }
+    }
+
+    public mutating func apply(_ change: Change) {
+        switch change {
+        case .shuffle(let isOn): shuffles = isOn
+        case .repeats(let mode): repeats = mode
+        case .favorite(let isOne): isFavorite = isOne
+        }
+    }
+}
+
 /// Since when each thing has been paused, so one that's left that way goes after a while,
 /// and doesn't come back each time its player is asked again.
 public struct PausedMedia: Sendable {

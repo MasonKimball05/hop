@@ -19,12 +19,25 @@ struct IslandClaude: View {
         } else {
             // Once a minute, for how long each has been at it.
             TimelineView(.everyMinute) { now in
-                VStack(spacing: 6) {
-                    ForEach(claude.sessions.prefix(Island.mostSessions)) { row($0, now: now.date) }
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 6) {
+                        ForEach(ClaudeSession.groups(claude.sessions)) { group in
+                            if headings > 0 {
+                                Text(group.name).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+                                    .frame(height: Island.sessionHeading)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            ForEach(group.sessions) { row($0, now: now.date) }
+                        }
+                    }
                 }
             }
+            .frame(height: Island.sessionsHeight(claude.sessions.count, headings: headings))
         }
     }
+
+    private var headings: Int { ClaudeSession.headings(claude.sessions) }
 
     private func row(_ session: ClaudeSession, now: Date) -> some View {
         Button { model.close(); ClaudeWatcher.show(session) } label: {
@@ -42,7 +55,7 @@ struct IslandClaude: View {
                     if session.title != session.folder { Text(session.folder).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 8)
-                Text(session.words(now: now)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
+                Text(session.words(now: now, isUnderHeading: headings > 0)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
             }
             .padding(.horizontal, 12)
             .frame(height: Island.sessionHeight)
@@ -50,5 +63,26 @@ struct IslandClaude: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open") { model.close(); ClaudeWatcher.show(session) }
+            Divider()
+            Button("Show in Finder") { go(to: session) { NSWorkspace.shared.activateFileViewerSelecting([$0]) } }
+            Button("Open in Terminal") { go(to: session) { LauncherModel.openTerminal(at: $0) } }
+            Button("Copy Path") {
+                model.close()
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(session.location.path, forType: .string)
+                Toast.show("Path copied", symbol: "doc.on.doc")
+            }
+        }
+    }
+
+    /// A worktree can be gone while its session is still open.
+    private func go(to session: ClaudeSession, _ act: (URL) -> Void) {
+        model.close()
+        guard FileManager.default.fileExists(atPath: session.location.path) else {
+            return Toast.show("\u{201C}\(session.folder.prefix(50))\u{201D} isn\u{2019}t there any more", symbol: "exclamationmark.circle")
+        }
+        act(session.location)
     }
 }

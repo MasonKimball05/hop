@@ -134,11 +134,14 @@ struct IslandShelf: View {
         Group {
             if shelf.files.isEmpty {
                 VStack(spacing: 6) {
+                    Spacer(minLength: 0)
                     Image(systemName: "tray").font(.system(size: 22)).foregroundStyle(.secondary)
                     Text("Nothing kept here").font(.system(size: 14, weight: .semibold))
                     Text("Drag files onto the island to have them at hand. They stay where they are.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) { others }.frame(height: 32)
                 }
-                .frame(maxWidth: .infinity).frame(height: 96)
+                .frame(maxWidth: .infinity).frame(height: 136)
             } else {
                 VStack(spacing: Island.cardGap) {
                     ScrollView(showsIndicators: false) {
@@ -150,6 +153,7 @@ struct IslandShelf: View {
                     HStack {
                         Text("Drag a file out to use it").font(.system(size: 11.5)).foregroundStyle(.secondary)
                         Spacer()
+                        others.fixedSize()
                         IslandButton(title: "Clear") { shelf.clear() }.fixedSize()
                     }
                     .frame(height: 32)
@@ -158,6 +162,13 @@ struct IslandShelf: View {
             }
         }
         .task { shelf.look() }
+    }
+
+    private var others: some View {
+        ForEach(model.tools.filter { $0.parent == .files }) { tool in
+            IslandButton(title: tool.title + "\u{2026}") { model.choose(tool) }
+                .contextMenu { Button(model.shortcuts[tool] == nil ? "Set Shortcut\u{2026}" : "Change Shortcut\u{2026}") { model.close(); model.setShortcut(tool) } }
+        }
     }
 }
 
@@ -193,6 +204,7 @@ private struct IslandFile: View {
         .help(file.lastPathComponent)
         .contextMenu {
             Button("Open") { open() }
+            if MediaPlayerApp.offers(file) { Button("Play in Media Player") { model.close(); MediaPlayerApp.play(file) } }
             Button("Show in Finder") { model.close(); NSWorkspace.shared.activateFileViewerSelecting([file]) }
             if FileConversion.kind(of: file) != nil { Button("Convert\u{2026}") { model.close(); model.received(.convert, [file]) } }
             if FileAttachment.canRead(file) { Button("Ask Claude About It") { model.close(); model.received(.ask, [file]) } }

@@ -21,6 +21,10 @@ final class MediaController {
     private(set) var covers: [String: NSImage] = [:]
     private(set) var blocked: [Blocked] = []
     private var chosen: Media.Source?
+    /// Only known while the Music page shows.
+    private var modes: [Media.Source: PlayModes] = [:]
+    /// Goes up with each change, so an answer from before it isn't shown after it.
+    @ObservationIgnored private var modeChanges = 0
 
     @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored private var listener: Listener?
@@ -35,6 +39,12 @@ final class MediaController {
     func cover(_ media: Media) -> NSImage? { covers[media.track] }
     /// The player this is in, when macOS hasn't let Hop control it, so it has no cover.
     func blocked(_ media: Media) -> Blocked? { blocked.first { $0.id == PlayerEvents.bundleID(media.id) } }
+
+    func modes(_ media: Media) -> PlayModes {
+        var modes = modes[media.id] ?? PlayModes()
+        if modes.track != media.track { modes.isFavorite = nil }
+        return modes
+    }
 
     func choose(_ media: Media) { chosen = media.id; changed() }
 
@@ -54,6 +64,7 @@ final class MediaController {
             all = []
             paused = PausedMedia()
             covers = [:]
+            modes = [:]
             blocked = []
             changed()
         }
@@ -88,10 +99,17 @@ final class MediaController {
     func watch() async {
         paused.startOver()
         look()
+        if let media = shown { await readModes(media) }
+        var turn = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3))
+            turn += 1
             guard !Task.isCancelled, let media = shown else { continue }
-            if let id = PlayerEvents.bundleID(media.id) { await readPosition(id, media.id) } else { lookAtEclipse() }
+            if let id = PlayerEvents.bundleID(media.id) {
+                await readPosition(id, media.id)
+                // Asking Spotify takes a script, so less often.
+                if media.id == .music || modes[media.id] == nil || turn % 5 == 0 { await readModes(media) }
+            } else { lookAtEclipse() }
         }
     }
 
@@ -188,6 +206,14 @@ final class MediaController {
         all[index].asOf = .now
     }
 
+    private func readModes(_ media: Media) async {
+        guard let id = PlayerEvents.bundleID(media.id) else { return }
+        let before = modeChanges
+        let now = await Task.detached { PlayerEvents.access(id) == .allowed ? PlayerEvents.modes(id) : nil }.value
+        guard let now, before == modeChanges, !Task.isCancelled, now != modes[media.id] else { return }
+        modes[media.id] = now
+    }
+
     // MARK: Covers
 
     private func loadCover(_ media: Media) {
@@ -252,9 +278,24 @@ final class MediaController {
                 // Just allowed, maybe: now the cover and position can be read.
                 if wasBlocked || covers[media.track] == nil { look() }
             } catch PlayerEvents.Failure.notAllowed {
-                explainPermission(media.id == .music ? "Music" : "Spotify")
+                Self.explainPermission(media.id == .music ? "Music" : "Spotify")
                 refused(media)
             } catch { refused(media) }
+        }
+    }
+
+    func change(_ change: PlayModes.Change, for media: Media) {
+        guard let id = PlayerEvents.bundleID(media.id) else { return }
+        modeChanges += 1
+        modes[media.id, default: PlayModes()].apply(change)
+        let mine = modeChanges
+        Task {
+            do { try await Task.detached { try PlayerEvents.change(change, to: id, track: media.track) }.value } catch PlayerEvents.Failure.notAllowed {
+                Self.explainPermission(media.id.name)
+            } catch { HopLog.shared.error("\(media.id.name) wouldn't change shuffle, repeat or favorite") }
+            // What it says now, whether or not it did it; unless another was pressed meanwhile.
+            guard mine == modeChanges else { return }
+            await readModes(media)
         }
     }
 
@@ -271,14 +312,14 @@ final class MediaController {
     func allow(_ player: Blocked) {
         Task {
             let access = await Task.detached { PlayerEvents.access(player.id, asking: true) }.value
-            if access == .denied { explainPermission(player.name) }
+            if access == .denied { Self.explainPermission(player.name) }
             loading = []
             look()
             all.forEach { loadCover($0) }
         }
     }
 
-    private func explainPermission(_ name: String) {
+    static func explainPermission(_ name: String) {
         Toast.show("Allow Hop to control \(name): System Settings \u{25B8} Privacy & Security \u{25B8} Automation", symbol: "lock.fill")
     }
 
@@ -295,8 +336,9 @@ final class MediaController {
     }
 
     /// For Hop Dev's made-up states and for checks.
-    func pretend(_ media: [Media], covers: [String: NSImage] = [:], blocked: [Blocked] = []) {
+    func pretend(_ media: [Media], covers: [String: NSImage] = [:], blocked: [Blocked] = [], modes: [Media.Source: PlayModes] = [:]) {
         self.blocked = blocked
+        self.modes = modes
         all = media
         self.covers = covers
         changed()
@@ -326,7 +368,11 @@ private final class Listener: NSObject {
     }
 
     @objc private func music(_ note: Notification) { controller?.heard(Media(music: note.userInfo ?? [:]), from: .music) }
-    @objc private func spotify(_ note: Notification) { controller?.heard(Media(spotify: note.userInfo ?? [:]), from: .spotify) }
+    @objc private func spotify(_ note: Notification) {
+        let media = Media(spotify: note.userInfo ?? [:])
+        if let media { MusicPicks.heard(media) }
+        controller?.heard(media, from: .spotify)
+    }
     @objc private func eclipse(_ note: Notification) { controller?.lookAtEclipse() }
     @objc private func quit(_ note: Notification) {
         guard let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier else { return }

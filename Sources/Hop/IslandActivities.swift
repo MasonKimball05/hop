@@ -48,8 +48,10 @@ extension Island {
         let busy = claude.filter { $0.state != .idle }
         if let session = busy.first {
             let state = session.state == .waiting ? "Needs you" : "Claude is working"
-            all.append(Activity(.claude, session.title, detail: busy.count > 1 ? "\(state) \u{00B7} \(busy.count - 1) more" : state,
-                                value: session.state == .waiting ? "!" : busy.count > 1 ? "\(busy.count)" : nil))
+            var claude = Activity(.claude, session.title, detail: busy.count > 1 ? "\(state) \u{00B7} \(busy.count - 1) more" : state,
+                                  value: session.state == .waiting ? "!" : busy.count > 1 ? "\(busy.count)" : nil)
+            claude.words = session.state == .waiting ? "Needs you" : busy.count > 1 ? "\(busy.count) working" : "Working"
+            all.append(claude)
         }
         if let awake {
             let until: String? = if case .date(let date) = awake { date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()) } else { nil }
