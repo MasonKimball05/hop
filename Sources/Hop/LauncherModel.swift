@@ -258,6 +258,8 @@ final class LauncherModel {
     @ObservationIgnored var downloadsWaiting = false
     /// Files converting, which carry on too.
     @ObservationIgnored var conversions = FileConverter() { didSet { watchConversions() } }
+    /// After anything about a download or conversion changes, whatever the launcher shows.
+    @ObservationIgnored var workChanged: () -> Void = {}
     @ObservationIgnored let awake = KeepAwake()
     var menus = MenuState()
     @ObservationIgnored var menuReads = 0
@@ -298,11 +300,11 @@ final class LauncherModel {
     }
 
     private func watchConversions() {
-        conversions.changed = { [weak self] in self?.conversionsChanged() }
+        conversions.changed = { [weak self] in self?.conversionsChanged(); self?.workChanged() }
     }
 
     private func watchDownloads() {
-        downloads.changed = { [weak self] in self?.downloadsChanged() }
+        downloads.changed = { [weak self] in self?.downloadsChanged(); self?.workChanged() }
     }
 
     var selectedRow: Row? { rows.indices.contains(selection) ? rows[selection] : nil }
@@ -613,7 +615,7 @@ final class LauncherModel {
             Command(name: "Welcome to Hop", subtitle: "What Hop needs, what it found, and a few things to try", symbol: "hand.wave") { $0.showWelcome() },
             Command(name: "Edit Quicklinks", subtitle: "Bookmarks and search keywords (quicklinks.json)", symbol: "link") { $0.editConfig("quicklinks.json") },
             Command(name: "Keyboard Shortcuts", subtitle: "Every key the launcher knows; \u{2318}/ from anywhere in it", symbol: "keyboard") { $0.enter(.keys) },
-            Command(name: "Paste as Plain Text", subtitle: "Pastes what you copied without its fonts, colours and links", symbol: "doc.plaintext") { $0.pastePlainText() },
+            Command(name: "Paste as Plain Text", subtitle: "Pastes what you copied without its fonts, colors and links", symbol: "doc.plaintext") { $0.pastePlainText() },
             Command(name: "Edit Snippets", subtitle: "snippets.json, for longer edits", symbol: "square.and.pencil") { $0.editConfig(Snippets.fileName) },
         ]
     }

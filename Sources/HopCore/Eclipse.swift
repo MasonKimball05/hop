@@ -327,6 +327,24 @@ public enum Eclipse {
         [startFocusCommand, endFocusCommand].allSatisfy { dictionary.contains("code=\"Eclp\($0)\"") }
     }
 
+    /// What it tells every app when what it plays changes, without saying what; and the
+    /// commands for asking, and for controlling it. Versions without them are left alone.
+    public static let mediaChanged = "com.masonkimball.eclipse.media-changed"
+    /// Announced when you end a focus session there that Hop started, before its time.
+    public static let focusEnded = "com.masonkimball.eclipse.focus-ended"
+    /// Or when you start your own there over it.
+    public static let focusReplaced = "com.masonkimball.eclipse.focus-replaced"
+    public static let nowPlayingCommand = "NwPl"
+    public static func command(_ control: Media.Control) -> String {
+        switch control {
+        case .toggle: "PlPs"
+        case .next: "NxMd"
+        case .previous: "PvMd"
+        case .seek: "SkMd"
+        }
+    }
+    public static func canControlMedia(dictionary: String) -> Bool { dictionary.contains("code=\"Eclp\(nowPlayingCommand)\"") }
+
     // MARK: Links
 
     /// Opens an http(s) page in Eclipse, in a Space when given.

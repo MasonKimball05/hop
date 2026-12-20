@@ -86,7 +86,7 @@ extension LauncherModel {
     private func describe(_ error: Error) -> String {
         guard let problem = error as? Bindings.Problem else { return error.localizedDescription }
         if case .taken(let other) = problem {
-            return "Already used for \(rows(forKeys: [other]).first?.title ?? "another result")"
+            return "Already used for \(IslandTool.title(forKey: other) ?? rows(forKeys: [other]).first?.title ?? "another result")"
         }
         return problem.description
     }

@@ -47,7 +47,7 @@ enum EclipseControl {
                 switch await send("FcTb", tab.id, timeout: wasRunning ? 5 : 2) {
                 case .done: return
                 case .notAllowed: return explainPermission()
-                case .failed: if !wasRunning { try? await Task.sleep(for: .milliseconds(500)) }
+                case .failed, .refused: if !wasRunning { try? await Task.sleep(for: .milliseconds(500)) }
                 }
             } while Date.now < deadline
             if let link = Eclipse.openLink(tab.url, space: tab.space) { open(link) }
@@ -60,7 +60,7 @@ enum EclipseControl {
             switch await send("ClTb", tab.id, timeout: 5) {
             case .done: Toast.show("Closed \u{201C}\(ClaudeCLI.selectionPreview(tab.title, length: 40))\u{201D}", symbol: "xmark.circle")
             case .notAllowed: explainPermission()
-            case .failed: Toast.show("Eclipse couldn\u{2019}t close that tab", symbol: "exclamationmark.triangle.fill")
+            case .failed, .refused: Toast.show("Eclipse couldn\u{2019}t close that tab", symbol: "exclamationmark.triangle.fill")
             }
         }
     }
@@ -72,8 +72,11 @@ enum EclipseControl {
     /// Whether the Eclipse here takes Hop's commands for its focus sessions, going by the
     /// dictionary in the app. Older versions don't.
     static var canFocus: Bool {
-        guard let app, let dictionary = try? String(contentsOf: app.url.appending(path: "Contents/Resources/Eclipse.sdef"), encoding: .utf8) else { return false }
-        return Eclipse.canFocus(dictionary: dictionary)
+        dictionary.map(Eclipse.canFocus) ?? false
+    }
+
+    private static var dictionary: String? {
+        app.flatMap { try? String(contentsOf: $0.url.appending(path: "Contents/Resources/Eclipse.sdef"), encoding: .utf8) }
     }
 
     /// Hop's sessions start one in Eclipse too: it's open, it can, and it isn't turned off.
@@ -81,23 +84,107 @@ enum EclipseControl {
         isRunning && canFocus && UserDefaults.standard.object(forKey: blockSitesKey) as? Bool ?? true
     }
 
-    /// Starts Eclipse's own session, which switches to the Space and keeps away the sites
-    /// chosen there. If that fails, at least the Space switches.
-    static func startFocus(minutes: Int, space: String?) {
-        Task {
-            switch await send(Eclipse.startFocusCommand, String(minutes), space: space, timeout: 5) {
-            case .done: return
-            case .notAllowed: explainPermission()
-            case .failed: Toast.show("Eclipse couldn\u{2019}t keep distracting sites away this time", symbol: "exclamationmark.triangle.fill")
-            }
-            if let space, let link = Eclipse.spaceLink(space) { open(link) }
+    /// What a focus session has Eclipse do.
+    enum FocusStep: Equatable {
+        /// Starts Eclipse's own session, which switches to the Space and keeps away the
+        /// sites chosen there.
+        case start(minutes: Int, space: String?)
+        /// Ends it, when Hop's is ended early; at its time Eclipse ends it by itself.
+        case end
+        case space(String)
+    }
+
+    private static var steps: Task<Void, Never>?
+
+    /// One at a time, in the order they're asked for: an end that arrived after the next
+    /// start would end that one.
+    static func inOrder(_ step: @escaping @MainActor () async -> Void) {
+        let before = steps
+        steps = Task {
+            await before?.value
+            await step()
         }
     }
 
-    /// Ends it, when Hop's session is ended early; at its time Eclipse ends it by itself.
-    static func endFocus() {
+    static func focus(_ step: FocusStep) {
+        inOrder {
+            guard isRunning else { return }
+            switch step {
+            case .start(let minutes, let space):
+                // Long enough to answer macOS's question, the first time.
+                switch await send(Eclipse.startFocusCommand, String(minutes), space: space, timeout: 60) {
+                case .done: return
+                case .notAllowed: explainPermission()
+                case .failed, .refused: Toast.show("Eclipse couldn\u{2019}t keep distracting sites away this time", symbol: "exclamationmark.triangle.fill")
+                }
+                // At least the Space switches.
+                if let space { await go(to: space) }
+            case .end: _ = await send(Eclipse.endFocusCommand, "", timeout: 5)
+            case .space(let name): await go(to: name)
+            }
+        }
+    }
+
+    private static func go(to space: String) async {
+        guard let app, let link = Eclipse.spaceLink(space) else { return }
+        _ = try? await NSWorkspace.shared.open([link], withApplicationAt: app.url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Eclipse has just opened, with a session on: starts its own for what's left, once it
+    /// answers. `minutes` is nil when there's no session any more. Says nothing if it can't,
+    /// and never has macOS ask: you didn't just do something that needs it.
+    static func joinFocus(_ minutes: @escaping @MainActor () -> Int?) {
+        inOrder {
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .seconds(1))
+                guard isRunning, let id = app?.bundleID, let left = minutes() else { return }
+                guard await Task.detached(operation: { PlayerEvents.access(id) }).value == .allowed else { continue }
+                if case .failed = await send(Eclipse.startFocusCommand, String(left), timeout: 5) { continue }
+                return
+            }
+        }
+    }
+
+    // MARK: What it's playing
+
+    static var canControlMedia: Bool { isRunning && Integrations.isOn(.eclipse) && dictionary.map(Eclipse.canControlMedia) == true }
+
+    /// The latest to start first; nil when it didn't answer, which isn't the same as nothing.
+    /// Never has macOS ask for permission.
+    static func nowPlaying() async -> [Media]? {
+        guard canControlMedia, let bundleID = app?.bundleID else { return [] }
+        return await Task.detached { () -> [Media]? in
+            guard PlayerEvents.access(bundleID) == .allowed else { return [] }
+            let event = NSAppleEventDescriptor(eventClass: fourCharCode("Eclp"), eventID: fourCharCode(Eclipse.nowPlayingCommand),
+                                               targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: bundleID),
+                                               returnID: AEReturnID(kAutoGenerateReturnID),
+                                               transactionID: AETransactionID(kAnyTransactionID))
+            guard let reply = try? event.sendEvent(options: [.waitForReply], timeout: 5),
+                  reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0 == 0 else { return nil }
+            guard let list = reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)), list.numberOfItems > 0 else { return [] }
+            return (1...list.numberOfItems).compactMap { list.atIndex($0) }.compactMap { tab in
+                var said: [String: String] = [:]
+                for code in ["ID  ", "Ettl", "Eart", "Ealb", "Eimg", "Esta", "Epos", "Edur", "Erat", "Ecan"] { said[code] = tab.forKeyword(fourCharCode(code))?.stringValue }
+                return Media(eclipse: said)
+            }
+        }.value
+    }
+
+    /// False when it couldn't, having said why.
+    static func control(_ control: Media.Control, tab: String, seconds: Double) async -> Bool {
+        guard isRunning else { return false }
+        switch await send(Eclipse.command(control), tab, position: control == .seek ? String(seconds) : nil, timeout: 5) {
+        case .done: return true
+        case .notAllowed: explainPermission(); return false
+        // Play while its window is closed, say: in its own words.
+        case .refused(let why): Toast.show(why.trimmingCharacters(in: .punctuationCharacters), symbol: "exclamationmark.circle"); return false
+        case .failed: Toast.show("Eclipse didn\u{2019}t answer", symbol: "exclamationmark.circle"); return false
+        }
+    }
+
+    static func show(tab: String) {
         guard isRunning else { return }
-        Task { _ = await send(Eclipse.endFocusCommand, "", timeout: 5) }
+        Task { if case .notAllowed = await send("FcTb", tab, timeout: 5) { explainPermission() } }
     }
 
     // MARK: The page on screen
@@ -138,12 +225,16 @@ enum EclipseControl {
 
     // MARK: Apple events
 
-    private enum Outcome { case done, notAllowed, failed }
+    private enum Outcome {
+        case done, notAllowed, failed
+        /// It answered, with why it didn't.
+        case refused(String)
+    }
 
     /// One of Eclipse's commands (suite "Eclp"), with a text direct parameter and perhaps
     /// a Space ("in space"). Sent off
     /// the main thread, since it waits for Eclipse's reply.
-    private static func send(_ command: String, _ parameter: String, space: String? = nil, timeout: TimeInterval) async -> Outcome {
+    private static func send(_ command: String, _ parameter: String, space: String? = nil, position: String? = nil, timeout: TimeInterval) async -> Outcome {
         guard let bundleID = app?.bundleID else { return .failed }
         return await Task.detached {
             let event = NSAppleEventDescriptor(eventClass: fourCharCode("Eclp"), eventID: fourCharCode(command),
@@ -152,10 +243,13 @@ enum EclipseControl {
                                                transactionID: AETransactionID(kAnyTransactionID))
             event.setParam(NSAppleEventDescriptor(string: parameter), forKeyword: AEKeyword(keyDirectObject))
             if let space { event.setParam(NSAppleEventDescriptor(string: space), forKeyword: fourCharCode("Eisp")) }
+            if let position { event.setParam(NSAppleEventDescriptor(string: position), forKeyword: fourCharCode("Eato")) }
             do {
                 let reply = try event.sendEvent(options: [.waitForReply], timeout: timeout)
                 // Eclipse reports a problem (no such tab) as an error number in the reply.
-                if let number = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value, number != 0 { return .failed }
+                if let number = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value, number != 0 {
+                    return reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString))?.stringValue.map(Outcome.refused) ?? .failed
+                }
                 return .done
             } catch let error as NSError where error.code == Int(errAEEventNotPermitted) {
                 return .notAllowed

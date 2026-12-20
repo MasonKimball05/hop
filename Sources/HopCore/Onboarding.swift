@@ -68,7 +68,7 @@ public enum WhatsNew {
             "\u{2318}C copies a result, \u{2318}\u{21A9} does its second action, \u{2191} brings back your last search, \u{2318}Z undoes a delete, and \u{2318}/ lists every key",
             "Drag files and apps out of the launcher; typos are forgiven; the launcher opens on the display you\u{2019}re working on",
             "Settings has tabs, and wears your theme and glass, so you see a change as you make it",
-            "Make your own themes: Settings \u{25B8} General \u{25B8} New, with a name and your own gradient and highlight colours; save as many as you like",
+            "Make your own themes: Settings \u{25B8} General \u{25B8} New, with a name and your own gradient and highlight colors; save as many as you like",
             "The launcher reopens where you left it if you closed it in the last 30 seconds without choosing anything",
             "Pin clips in clipboard history so they stay at the top, and Paste as Plain Text drops a copy\u{2019}s formatting",
             "Setup in three steps: what Ask Claude needs, then your shortcut, theme and glass, then a few things to try",

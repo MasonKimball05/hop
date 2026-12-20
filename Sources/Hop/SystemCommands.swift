@@ -110,12 +110,14 @@ extension LauncherModel {
         }
     }
 
-    private func ejectDisks() {
+    /// Every external disk, or `only` this one.
+    func ejectDisks(only chosen: URL? = nil) {
         Task {
             let (ejected, stuck) = await Task.detached {
                 let keys: Set<URLResourceKey> = [.volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey, .volumeIsLocalKey, .volumeNameKey]
                 var ejected: [String] = [], stuck: [String] = []
-                for volume in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: [.skipHiddenVolumes]) ?? [] {
+                for volume in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: [.skipHiddenVolumes]) ?? []
+                    where chosen == nil || volume.path == chosen?.path {
                     guard let values = try? volume.resourceValues(forKeys: keys), values.volumeIsLocal == true, values.volumeIsInternal != true,
                           values.volumeIsEjectable == true || values.volumeIsRemovable == true else { continue }
                     let name = values.volumeName ?? volume.lastPathComponent

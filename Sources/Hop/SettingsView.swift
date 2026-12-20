@@ -11,7 +11,11 @@ final class SettingsModel {
     /// Shortcuts another app already has, so Hop couldn't register them.
     var taken: Set<ShortcutAction> = []
     private(set) var recording: ShortcutAction?
+    /// One of the island's, by its key (`IslandTool.keys`), and what they all are now.
+    private(set) var recordingIsland: String?
+    private(set) var islandShortcuts = Bindings.load().shortcuts
     var recordingMessage: String?
+    private(set) var islandMessage: String?
 
     /// Set by the app delegate.
     @ObservationIgnored var applyShortcuts: () -> Set<ShortcutAction> = { [] }
@@ -22,6 +26,9 @@ final class SettingsModel {
     /// result's shortcut is removed.
     var titles: ([String]) -> [String: String] = { _ in [:] }
     var bindingsChanged: () -> Void = {}
+    /// Whether no app has this shortcut, Hop included.
+    var isFree: (Shortcut) -> Bool = { _ in true }
+    var islandChanged: () -> Void = {}
     var forgetHabits: () -> Void = {}
     /// What can go in a related group, and how far each clue is trusted (nil until
     /// there's something learned).
@@ -33,7 +40,18 @@ final class SettingsModel {
     func startRecording(_ action: ShortcutAction) {
         stopRecording()
         recording = action
+        listen()
+    }
+
+    func startRecording(islandKey: String) {
+        stopRecording()
+        recordingIsland = islandKey
+        listen()
+    }
+
+    private func listen() {
         recordingMessage = nil
+        islandMessage = nil
         // Hop's own shortcuts would otherwise catch the keys before they get here.
         pauseShortcuts()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -45,9 +63,48 @@ final class SettingsModel {
     func stopRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        guard recording != nil else { return }
+        guard recording != nil || recordingIsland != nil else { return }
         recording = nil
+        recordingIsland = nil
         taken = applyShortcuts()
+    }
+
+    func reloadIslandShortcuts() { islandShortcuts = Bindings.load().shortcuts }
+
+    /// Sets one of the island's, or says why not. Nil takes it away.
+    private func setIsland(_ shortcut: Shortcut?, for key: String) {
+        var bindings = Bindings.load()
+        do throws(Bindings.Problem) {
+            try bindings.setShortcut(shortcut, for: key, hopShortcuts: shortcuts.values.compactMap { $0 })
+        } catch {
+            islandMessage = if case .taken(let other) = error {
+                "\(shortcut?.display ?? "That") is already \(titles([other])[other] ?? "another result")."
+            } else { error.description + "." }
+            return
+        }
+        if let shortcut, !isFree(shortcut) {
+            islandMessage = "Another app already has \(shortcut.display); try a different one."
+            return
+        }
+        bindings.save()
+        islandShortcuts = bindings.shortcuts
+        bindingsChanged()
+        stopRecording()
+    }
+
+    /// Fills in the suggested ones for tools without any, leaving out what's in use.
+    func suggestIslandShortcuts() {
+        stopRecording()
+        var bindings = Bindings.load(), skipped: [String] = []
+        for key in IslandTool.keys where bindings.shortcut(for: key) == nil {
+            guard let shortcut = IslandTool.suggested[key] else { continue }
+            let isSet = isFree(shortcut) && (try? bindings.setShortcut(shortcut, for: key, hopShortcuts: shortcuts.values.compactMap { $0 })) != nil
+            if !isSet { skipped.append(shortcut.display) }
+        }
+        bindings.save()
+        islandShortcuts = bindings.shortcuts
+        bindingsChanged()
+        islandMessage = skipped.isEmpty ? nil : "In use already, so left out: \(skipped.joined(separator: ", "))."
     }
 
     /// Hop's own shortcuts as they shipped. A result given one of them since gives it
@@ -80,12 +137,14 @@ final class SettingsModel {
     ]
 
     private func record(_ event: NSEvent) {
-        guard let action = recording else { return }
+        guard recording != nil || recordingIsland != nil else { return }
         let code = Int(event.keyCode)
         switch code {
         case 53: return stopRecording() // Escape: leave it as it was
         case 51, 117:                   // Delete: no shortcut
-            return set(action, to: nil)
+            if let recordingIsland { return setIsland(nil, for: recordingIsland) }
+            if let recording { set(recording, to: nil) }
+            return
         default: break
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -97,11 +156,14 @@ final class SettingsModel {
         let functionKey = Self.functionKeys[code]
         // Shift alone would steal a capital letter from every app.
         guard functionKey != nil || modifiers & (Shortcut.control | Shortcut.option | Shortcut.command) != 0 else {
-            recordingMessage = "Include \u{2303}, \u{2325} or \u{2318} (or use a function key)."
+            let hint = "Include \u{2303}, \u{2325} or \u{2318} (or use a function key)."
+            if recordingIsland != nil { islandMessage = hint } else { recordingMessage = hint }
             return
         }
         let key = functionKey ?? Self.namedKeys[code] ?? (event.charactersIgnoringModifiers ?? "?").uppercased()
         let shortcut = Shortcut(keyCode: code, modifiers: modifiers, key: key)
+        if let recordingIsland { return setIsland(shortcut, for: recordingIsland) }
+        guard let action = recording else { return }
         if let other = shortcuts.first(where: { $0.key != action && $0.value == shortcut })?.key {
             recordingMessage = "\(shortcut.display) is already \(other.title)."
             return
@@ -138,7 +200,7 @@ final class SettingsModel {
 
 /// The tabs along the top of Settings.
 enum SettingsPage: String, CaseIterable {
-    case general, launcher, shortcuts, ask, integrations, extensions
+    case general, launcher, island, shortcuts, ask, integrations, extensions
 
     static let windowID = NSUserInterfaceItemIdentifier("settings")
     /// The tab showing, kept between openings.
@@ -148,6 +210,7 @@ enum SettingsPage: String, CaseIterable {
         switch self {
         case .general: "General"
         case .launcher: "Launcher"
+        case .island: "Island"
         case .shortcuts: "Shortcuts"
         case .ask: "Ask Claude"
         case .integrations: "Integrations"
@@ -159,6 +222,7 @@ enum SettingsPage: String, CaseIterable {
         switch self {
         case .general: "gearshape"
         case .launcher: "magnifyingglass"
+        case .island: "capsule.fill"
         case .shortcuts: "keyboard"
         case .ask: "sparkles"
         case .integrations: "square.grid.2x2"
@@ -277,6 +341,7 @@ struct SettingsView: View {
     var body: some View {
         Group {
             switch page {
+            case .island: IslandSettings(changed: settings.islandChanged)
             case .general:
             Form {
                 appearance
@@ -366,7 +431,7 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             case .shortcuts:
-            Form {
+            ScrollViewReader { scroll in Form {
                 Section {
                     ForEach(ShortcutAction.allCases, id: \.self) { action in
                         LabeledContent(action.title) {
@@ -393,9 +458,15 @@ struct SettingsView: View {
                         Button("Reset to Defaults", action: settings.resetToDefaults)
                     }
                 }
-
+                if IslandController.notchScreen != nil { islandShortcuts }
             }
             .formStyle(.grouped)
+            .onChange(of: settings.recordingIsland, initial: true) { _, key in
+                guard let key else { return }
+                // Once the page is up, when it's just being opened.
+                Task { withAnimation { scroll.scrollTo(key, anchor: .center) } }
+            }
+            }
             case .ask:
             Form {
                 Section("Ask Claude") {
@@ -546,7 +617,7 @@ struct SettingsView: View {
                     .help("Make a theme of your own")
                     .accessibilityLabel("New custom theme")
                 }
-                Text("Colours the launcher, Ask Claude and this window. Default is plain glass in your Mac\u{2019}s accent colour; Midnight is always dark; Custom is yours.")
+                Text("Colors the launcher, Ask Claude and this window. Default is plain glass in your Mac\u{2019}s accent color; Midnight is always dark; Custom is yours.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -579,6 +650,32 @@ struct SettingsView: View {
             }
         }
         .onAppear { reloadPresets() }
+    }
+
+    private var islandShortcuts: some View {
+        Section {
+            ForEach(IslandTool.keys, id: \.self) { key in
+                LabeledContent(IslandTool.title(forKey: key) ?? key) {
+                    Button(settings.recordingIsland == key ? "Type a shortcut\u{2026}" : settings.islandShortcuts[key]?.display ?? "None") {
+                        if settings.recordingIsland == key { settings.stopRecording() } else { settings.startRecording(islandKey: key) }
+                    }
+                    .monospacedDigit()
+                    .frame(minWidth: 130)
+                }
+                .id(key)
+            }
+        } header: {
+            Text("Island")
+        } footer: {
+            HStack {
+                Text(settings.islandMessage ?? "These work in any app, and show under each tool in the island. Right-click a tool there to change its shortcut.")
+                    .font(.system(size: 11)).foregroundStyle(settings.islandMessage == nil ? Color.secondary : .orange)
+                Spacer()
+                Button("Use Suggested", action: settings.suggestIslandShortcuts)
+                    .help("Gives \u{2303}\u{2325} and a letter to the tools that have none")
+            }
+        }
+        .onAppear { settings.reloadIslandShortcuts() }
     }
 
     private var integrations: some View {

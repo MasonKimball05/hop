@@ -1,16 +1,21 @@
 import AppKit
 import SwiftUI
 
-/// A short message near the bottom of the screen that fades by itself, for things
-/// done without opening a window ("Copied 4 lines").
+/// A short message that goes away by itself, for things done without opening a window
+/// ("Copied 4 lines"). It drops out of the island, or fades in near the bottom of the
+/// screen when that isn't there.
 @MainActor
 enum Toast {
     private static var panel: NSPanel?
     private static var hideTask: Task<Void, Never>?
 
-    static func show(_ text: String, symbol: String = "checkmark.circle.fill") {
+    /// Says it in the island; false when it can't.
+    static var island: (String, String, FocusNextPanel.Choice?) -> Bool = { _, _, _ in false }
+
+    /// `action` is a button, which only the island has.
+    static func show(_ text: String, symbol: String = "checkmark.circle.fill", action: FocusNextPanel.Choice? = nil) {
         // Not from the test runner: a toast there would flash on the screen of whoever runs them.
-        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app", !island(text, symbol, action) else { return }
         hideTask?.cancel()
         panel?.orderOut(nil)
 
