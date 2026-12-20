@@ -62,7 +62,7 @@ import Testing
     }
 
     @Test func everyPageFitsUnderTheCamera() {
-        for page in [Island.Page.home, .menu, .music, .shelf, .claude, .timer, .system, .disks, .awake] {
+        for page in [Island.Page.home, .menu, .music, .playlists, .shelf, .claude, .timer, .system, .disks, .network, .battery, .windows, .screen, .controls, .awake] {
             let size = Island.size(.open(page, cards: 5), notch: notch.size)
             #expect(size.height > 100 && size.height < 500)
         }
@@ -70,7 +70,7 @@ import Testing
         let music = Island.Activity(.music, "Song")
         #expect(Island.stage(isOpen: true, message: nil, dictating: false, page: .menu, count: 22, activities: [music]) == .open(.menu, cards: 22))
         // Room for every tool, inside the window's drawing.
-        #expect(Island.size(.open(.menu, cards: 24), notch: notch.size).height + 48 <= 560)
+        #expect(Island.size(.open(.menu, cards: 28), notch: notch.size).height + 48 <= 660)
     }
 
     @Test func thePointerIsOnTheShapeOnly() {

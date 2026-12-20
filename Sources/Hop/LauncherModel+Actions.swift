@@ -149,7 +149,10 @@ extension LauncherModel {
                 hide()
             },
             RowAction(title: "Copy Path", symbol: "link") { [unowned self] in copyAndClose(url.path) },
-        ] + convertActions(url)
+        ] + (MediaPlayerApp.offers(url) ? [RowAction(title: "Play in Media Player", symbol: "play.rectangle") { [unowned self] in
+            hide()
+            MediaPlayerApp.play(url)
+        }] : []) + convertActions(url)
     }
 
     func appActions(_ url: URL) -> [RowAction] {

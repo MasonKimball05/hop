@@ -11,7 +11,7 @@ public enum Island {
         return CGRect(x: left.maxX, y: screen.maxY - left.height, width: right.minX - left.maxX, height: left.height)
     }
 
-    public enum Page: Sendable { case home, menu, music, shelf, claude, timer, system, disks, awake }
+    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, timer, system, disks, network, battery, windows, screen, controls, awake }
 
     public enum Stage: Equatable, Sendable {
         /// Just the notch.
@@ -28,7 +28,7 @@ public enum Island {
         case dropping(Int)
         /// One of its pages, with this many things on it: Home has a card for each thing
         /// going on, All Tools a tile for each tool.
-        case open(Page, cards: Int)
+        case open(Page, cards: Int, headings: Int = 0)
 
         public var isOpen: Bool { if case .open = self { true } else { false } }
         public var isDropping: Bool { if case .dropping = self { true } else { false } }
@@ -39,10 +39,16 @@ public enum Island {
     public static let cardHeight = 56.0, cardGap = 8.0, searchHeight = 42.0, buttonsHeight = 70.0, dictationHeight = 60.0
     /// The All Tools page's tiles.
     public static let menuColumns = 4, tileHeight = 68.0
-    public static let disksHeight = 288.0, musicHeight = 176.0
+    public static let disksHeight = 274.0, networkHeight = 324.0, batteryHeight = 328.0, windowsHeight = 240.0, musicHeight = 220.0, playlistsHeight = 284.0
     /// The Files page's tiles, and how many rows of them fit before it scrolls.
     public static let shelfColumns = 5, shelfRows = 2, fileHeight = 84.0
-    public static let sessionHeight = 44.0, mostSessions = 6
+    public static let sessionHeight = 44.0, sessionHeading = 16.0
+
+    /// The Claude Code page's list: all of it while it's short, then enough to show there's
+    /// more to scroll to.
+    public static func sessionsHeight(_ count: Int, headings: Int) -> Double {
+        min(Double(count) * (sessionHeight + 6) + Double(headings) * (sessionHeading + 6) - 6, 318)
+    }
     /// The places to drop a file.
     public static let dropHeight = 84.0
 
@@ -134,17 +140,22 @@ public enum Island {
         case .dropping(let places):
             guard places > 0 else { return CGSize(width: notch.width + 70, height: notch.height + 36) }
             return CGSize(width: max(Double(places) * 136 + 24, notch.width + 110), height: notch.height + underCamera + dropHeight + 14)
-        case .open(let page, let cards):
+        case .open(let page, let cards, let headings):
             let shown = Double(min(max(cards, 0), mostCards)), below = 16.0
             let inside = switch page {
             case .home: searchHeight + shown * (cardHeight + cardGap) + buttonsHeight
             case .menu: rows(cards, columns: menuColumns) * (tileHeight + cardGap) - cardGap + below
             case .music: musicHeight + below
-            case .shelf: cards == 0 ? 96 + below : min(rows(cards, columns: shelfColumns), Double(shelfRows)) * (fileHeight + cardGap) + 32 + below
-            case .claude: cards == 0 ? 96 + below : Double(min(cards, mostSessions)) * (sessionHeight + 6) - 6 + below
+            case .playlists: playlistsHeight + below
+            case .screen, .controls: tileHeight + below
+            case .shelf: cards == 0 ? 136 + below : min(rows(cards, columns: shelfColumns), Double(shelfRows)) * (fileHeight + cardGap) + 32 + below
+            case .claude: cards == 0 ? 96 + below : sessionsHeight(cards, headings: headings) + below
             case .timer: 114 + below
             case .system: 2 * 72 + cardGap + below
             case .disks: disksHeight + below
+            case .network: networkHeight + below
+            case .battery: batteryHeight + below
+            case .windows: windowsHeight + below
             case .awake: 82 + below
             }
             return CGSize(width: max(450, notch.width + 200), height: notch.height + underCamera + inside)
@@ -184,6 +195,8 @@ public enum Island {
         public var detail: String?
         /// Short, for beside the camera and the end of its card ("24:10").
         public var value: String?
+        /// What it says beside the camera, where `value` alone wouldn't explain itself.
+        public var words: String?
         /// 0 to 1.
         public var progress: Double?
         /// Has a card, but takes no room beside the camera: music that's paused, or a kind
@@ -209,10 +222,10 @@ public enum Island {
     /// What it looks like now. `isWaiting`: a choice is still to be made. `count`: how much
     /// there is on a page other than Home. `dropping`: see the stage.
     public static func stage(isOpen: Bool, message: CGSize?, dictating: Bool, dropping: Int? = nil, isWaiting: Bool = false, page: Page = .home,
-                             count: Int = 0, activities: [Activity]) -> Stage {
+                             count: Int = 0, headings: Int = 0, activities: [Activity]) -> Stage {
         if dictating { return .dictating }
         if let dropping { return .dropping(dropping) }
-        if isOpen { return .open(page, cards: page == .home ? min(activities.count, mostCards) : count) }
+        if isOpen { return .open(page, cards: page == .home ? min(activities.count, mostCards) : count, headings: page == .claude ? headings : 0) }
         if let message { return .message(message) }
         return activities.allSatisfy(\.isQuiet) && !isWaiting ? .rest : .beside
     }

@@ -19,7 +19,7 @@ struct IslandTour: View {
         var detail: String {
             switch self {
             case .beside: "A focus session, a song or a download shows beside the camera."
-            case .open: "Or scroll down on it. Click elsewhere to close it, or scroll up to tuck it into the notch."
+            case .open: "Or scroll down on it. Click elsewhere to close it, or swipe up to tuck it into the notch. Swipe left to bring it back."
             case .message: "Messages drop out of the notch, with a button when there\u{2019}s something to see."
             case .files: "Keep one there to drag out later, convert it, or ask Claude about it."
             }

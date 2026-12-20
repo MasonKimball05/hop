@@ -92,16 +92,29 @@ unexpectedly, it offers to report that the next time it opens.
   it for search, cards for what's running, and tools. Right-click a tool to give it a shortcut.
   It hides while an app is full screen, and what's beside the camera takes
   only the side of the menu bar that's free. (Seeing other apps' icons needs Accessibility;
-  without it, only a symbol shows, on the left.) The arrow
-  beside its gear, or scrolling up on it, tucks it into the notch until you open it
-  or start something in Hop.
+  without it, only a symbol shows, on the left. Settings can turn this off.) The arrow
+  beside its gear, or swiping up or right on it, tucks it into the notch until you swipe left,
+  open it or start something in Hop. With a page open, swiping up or right closes the page.
   - **Music**: what's playing in Music, Spotify and (with a version that offers it) Eclipse's
     tabs, with its cover and buttons. macOS asks once for each app, when you first press one.
+    Shuffle and repeat are there too, and a star for your favorites in Music.
+    **Playlists** there starts a playlist, in order or shuffled, or a recent song, from the music
+    app chosen in Settings. Spotify doesn't share either, so add its playlists there by link;
+    its recent songs are the ones Hop has seen it play.
   - **Files**: drag a file anywhere and the island opens to keep it, convert it or ask Claude
     about it. Hop remembers where kept files are; it doesn't move or copy them.
-  - **Claude Code**: which sessions are working, finished or need you, from the small status
-    files in `~/.claude/sessions`. Hop doesn't read the conversations.
+  - **Claude Code**: which sessions need you, are working or have finished, from the small status
+    files in `~/.claude/sessions`. Click one to open it, or right-click it for
+    its folder in Finder or a terminal. Hop doesn't read the conversations.
+  - **Network**: how fast things are moving and which apps are doing it, this Mac's address,
+    and a speed test (macOS's own, against Apple's servers, only when you press it).
+  - **Battery**: how long is left, how much power the Mac is using and for what, and its health.
+    A message drops out of the notch at 20% and 10% (Settings can turn it off).
+  - **Move Window**: put the window you're using in a half, quarter or third of the screen.
   - **Timer, System, Disks and Keep Awake** have pages of their own.
+  - **Screen Tools** (copy text, ask about an area, explain text, search menus, pick a color) and
+    **Controls** (Keep Awake, Dark Mode, Mute Mic, Screen Off, Lock) keep the rest together.
+    Settings ▸ Island chooses what's in each.
 - **Launch apps** with fuzzy search: "vsc" finds Visual Studio Code. Apps you open
   often rise to the top.
 - **Ask Claude about your screen** (**⌥⇧ Space**, or `ask how do I export this` in the
@@ -217,7 +230,9 @@ unexpectedly, it offers to report that the next time it opens.
   server's address set in Settings ▸ Integrations ▸ Self-hosted servers):
   - **Library** (`play arrival`) searches my desktop's media server
     ([shelf](https://github.com/MasonKimball05/shelf)) and plays in Media Player.
-    It uses Media Player's library token from the Keychain; macOS asks once.
+    It uses Media Player's library token from the Keychain; macOS asks once. With Media Player
+    here, ⌘K on a video or audio file also has **Play in Media Player**, as does right-clicking
+    one kept in the island.
   - **Jobs** shows follow-ups coming due and Radar matches from
     [Job Tracker](https://github.com/MasonKimball05/job-tracker), and searches the board.
     **Add Job** opens its new-job form with the link from the clipboard.

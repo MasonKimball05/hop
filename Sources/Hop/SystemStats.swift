@@ -79,7 +79,7 @@ final class SystemStats {
         return min(1, Double(pages * UInt64(getpagesize())) / Double(ProcessInfo.processInfo.physicalMemory))
     }
 
-    private static func readBattery() -> Battery? {
+    static func readBattery() -> Battery? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in sources {
@@ -93,7 +93,7 @@ final class SystemStats {
 
     /// Bytes in and out over Wi-Fi and Ethernet since they came up. Not VPNs, whose
     /// traffic goes over one of those too.
-    private static func trafficSoFar() -> (down: UInt64, up: UInt64)? {
+    static func trafficSoFar() -> (down: UInt64, up: UInt64)? {
         // The 64-bit counts; getifaddrs has 32-bit ones, which start over every 4 GB.
         var path: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
         var length = 0

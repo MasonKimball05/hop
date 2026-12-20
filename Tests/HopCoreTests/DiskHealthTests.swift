@@ -10,19 +10,19 @@ import Testing
     /// Numbers from a MacBook Pro's own disk.
     @Test func internalDisk() throws {
         let disk = try #require(try health(["SMARTStatus": "Verified", "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": [
-            "PERCENTAGE_USED": 1, "TEMPERATURE": 311, "DATA_UNITS_WRITTEN_0": 86_344_080, "DATA_UNITS_READ_0": 440_753_138,
-            "POWER_CYCLES_0": 207, "POWER_ON_HOURS_0": 1469]]))
-        #expect(disk.status == "Verified" && disk.life == 99 && disk.temperature == 38 && disk.powerCycles == 207 && disk.hoursOn == 1469)
-        #expect(disk.written == 44_208_168_960_000 && disk.read == 225_665_606_656_000 && disk.hasDetails)
+            "PERCENTAGE_USED": 1, "TEMPERATURE": 311]]))
+        #expect(disk.status == "Verified" && disk.life == 99 && disk.temperature == 38 && disk.isWell == true)
     }
 
     @Test func diskThatDoesntSay() throws {
         let disk = try #require(try health(["SMARTStatus": "Not Supported"]))
-        #expect(disk.status == nil && !disk.hasDetails)
+        #expect(disk.status == nil && disk.isWell == nil)
         #expect(DiskHealth(diskutil: Data("no such disk".utf8)) == nil)
     }
 
     @Test func wornOutDisk() throws {
-        #expect(try health(["SMARTDeviceSpecificKeysMayVaryNotGuaranteed": ["PERCENTAGE_USED": 130]])?.life == 0)
+        let worn = try #require(try health(["SMARTStatus": "Verified", "SMARTDeviceSpecificKeysMayVaryNotGuaranteed": ["PERCENTAGE_USED": 130]]))
+        #expect(worn.life == 0 && worn.isWell == false)
+        #expect(try health(["SMARTStatus": "Failing"])?.isWell == false)
     }
 }

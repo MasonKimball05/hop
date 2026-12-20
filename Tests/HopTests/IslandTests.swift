@@ -45,10 +45,16 @@ import Testing
             Island.activities(focus: nil, remaining: 0, conversions: [], downloads: [], awake: nil, awakeSummary: nil, claude: ClaudeSession.sorted(all)).first
         }
         #expect(try card([session(1, "idle")]) == nil)
-        #expect(try card([session(1, "busy")])?.value == nil)
-        #expect(try card([session(1, "busy"), session(2, "busy")])?.value == "2")
+        #expect(try card([session(1, "busy")])?.words == "Working")
+        #expect(try card([session(1, "busy"), session(2, "busy")])?.words == "2 working")
         let waiting = try card([session(1, "busy"), session(2, "waiting")])
-        #expect(waiting?.value == "!" && waiting?.detail == "Needs you \u{00B7} 1 more")
+        #expect(waiting?.words == "Needs you" && waiting?.detail == "Needs you \u{00B7} 1 more")
+    }
+
+    @Test func mediaPlayerGetsVideoAndAudioOnly() {
+        func can(_ name: String) -> Bool { MediaPlayerApp.canPlay(URL(filePath: "/x/" + name)) }
+        #expect(can("Trip.mov") && can("Film.MKV") && can("Show.webm") && can("Song.mp3") && can("Song.flac"))
+        #expect(!can("index.ts") && !can("notes.txt") && !can("Photo.heic") && !can("README"))
     }
 
     @Test func messagesGetTheRoomTheyNeed() {
@@ -86,7 +92,7 @@ import Testing
         let song = Island.Activity(.music, "Song"), focus = Island.Activity(.focus, "Essay"), claude = Island.Activity(.claude, "hop")
         island.set([song, focus])
         #expect(model.wanted == .beside)
-        island.scrolled(down: false)
+        island.swiped(.up)
         #expect(model.isTucked && model.wanted == .rest)
         // The next song, or Claude getting to work, isn't one; nor is what was going on already.
         island.set([Island.Activity(.music, "Another"), focus, claude])
@@ -96,16 +102,92 @@ import Testing
         #expect(model.wanted == .open(.home, cards: 3))
         // Scrolling up closes it, and the rest of the same turn of a wheel doesn't tuck it.
         model.isTucked = false
-        island.scrolled(down: false)
-        island.scrolled(down: false)
+        island.swiped(.up)
+        island.swiped(.up)
         #expect(!model.isOpen && !model.isTucked)
         island.tuck()
         island.set([focus, Island.Activity(.convert, "Trip.mov")])
         #expect(!model.isTucked && model.wanted == .beside)
     }
 
+    @Test func aSwipeRightPutsItAwayAndLeftBringsItBack() {
+        let island = IslandController(), model = island.model
+        // With nothing there, there's nothing to put away.
+        island.swiped(.right)
+        #expect(!model.isTucked)
+        island.set([Island.Activity(.music, "Song")])
+        island.swiped(.left)
+        #expect(model.wanted == .beside && !model.isOpen)
+        island.swiped(.right)
+        #expect(model.isTucked && model.wanted == .rest)
+        island.swiped(.right)
+        #expect(model.isTucked)
+        island.swiped(.left)
+        #expect(!model.isTucked && !model.isOpen && model.wanted == .beside)
+        // Open, right closes the page and leaves the side; left does nothing.
+        model.isOpen = true
+        island.swiped(.left)
+        #expect(model.isOpen)
+        island.swiped(.right)
+        #expect(!model.isOpen && model.wanted == .beside)
+    }
+
+    /// Through the window, as they come from a trackpad.
+    @Test func swipesReachIt() throws {
+        let panel = IslandPanel(rootView: IslandView(model: IslandModel()))
+        var ways: [Swipe.Way] = []
+        panel.host.swiped = { ways.append($0) }
+        func swipe(x: Int32, y: Int32) throws {
+            for (phase, steps) in [(CGScrollPhase.began, 1), (.changed, 8), (.ended, 1)] {
+                for _ in 0..<steps {
+                    let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+                    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+                    let sent = try #require(NSEvent(cgEvent: event))
+                    // As natural scrolling is set on this Mac or isn't.
+                    let sign = sent.isDirectionInvertedFromDevice ? 1.0 : -1.0
+                    if phase == .changed { #expect(sent.scrollingDeltaX * sign == Double(x) * sign && sent.phase == .changed) }
+                    if panel.host.follow(sent) { continue }
+                    panel.host.scrollWheel(with: sent)
+                }
+            }
+        }
+        try swipe(x: 10, y: 1)
+        try swipe(x: -10, y: 1)
+        #expect(ways.count == 2 && Set(ways) == [.left, .right])
+        ways = []
+        try swipe(x: 1, y: 10)
+        #expect(ways.count == 1 && (ways == [.up] || ways == [.down]))
+    }
+
+    /// On the press, wherever it is on the shape: while it grows, a tap on the drawing can miss.
+    @Test(.enabled(if: NSScreen.screens.contains { $0.safeAreaInsets.top > 0 }, "needs a notch"))
+    func aPressOpensItAsItPopsOut() throws {
+        let island = IslandController()
+        var pointer = CGPoint.zero
+        island.mayShow = true
+        island.pointerAt = { pointer }
+        island.update()
+        let panel = try #require(island.panel)
+        panel.alphaValue = 0.01
+        defer { island.close(); panel.orderOut(nil) }
+        #expect(!island.pressed()) // the pointer is elsewhere
+        pointer = CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 5)
+        panel.host.pointerMoved()
+        #expect(island.pressed() && island.model.isOpen)
+        #expect(!island.pressed()) // open, the click is for what's in it
+    }
+
     @Test func toolsAreRealAndFitTheGrid() {
-        #expect(IslandTool.allCases.count <= 24) // six rows
+        #expect(IslandTool.top(IslandTool.allCases).count == 12) // three full rows
+        for tool in IslandTool.allCases {
+            // Inside one that's on All Tools, and has a page to be on.
+            if let parent = tool.parent { #expect(parent.parent == nil && parent.page != nil, "\(tool)") }
+            if let page = tool.page, let parent = tool.parent { #expect(page.back == parent.page, "\(tool)") }
+        }
+        // With nothing left in it, it goes too.
+        #expect(!IslandTool.top(IslandTool.allCases.filter { $0.parent != .controls }).contains(.controls))
+        #expect(IslandTool.top(IslandTool.allCases.filter { $0.parent != .files }).contains(.files))
         for tool in IslandTool.allCases {
             #expect(NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil) != nil, "\(tool)")
         }
@@ -113,6 +195,18 @@ import Testing
         for name in ["Toggle Dark Mode", "Toggle Microphone", "Sleep Displays", "Lock Screen"] {
             #expect(SystemCommand.all.contains { $0.name == name })
         }
+    }
+
+    @Test func everyWindowLayoutHasATile() {
+        let shown = IslandWindows.rows.flatMap { $0 }
+        #expect(shown.count == WindowLayout.allCases.count && Set(shown) == Set(WindowLayout.allCases))
+    }
+
+    @Test func helpersCountAsTheirApp() {
+        #expect(ProcessOwner(path: "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper") == ProcessOwner(path: "/Applications/Claude.app/Contents/MacOS/Claude"))
+        #expect(ProcessOwner(path: "/Applications/Claude.app/Contents/MacOS/Claude").name == "Claude")
+        #expect(ProcessOwner(path: "/usr/sbin/mDNSResponder").name == "macOS" && ProcessOwner(path: "/opt/homebrew/bin/node").name == "node")
+        #expect(ProcessOwner(path: "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking").name == "Safari and web views")
     }
 
     @Test func aToolWithAPageStaysOpen() {
@@ -150,7 +244,7 @@ import Testing
     @Test func toolsAsChosen() throws {
         let name = "island-tools-test", defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        #expect(IslandTool.chosen(defaults) == IslandTool.allCases && IslandTool.chosenHome(defaults) == IslandTool.home)
+        #expect(IslandTool.chosen(defaults) == IslandTool.allCases.filter(\.isAvailable) && IslandTool.chosenHome(defaults) == IslandTool.home)
         defaults.set(["lock"], forKey: IslandTool.hiddenKey)
         defaults.set(["music", "files", "timer", "lock"], forKey: IslandTool.homeKey)
         #expect(!IslandTool.chosen(defaults).contains(.lock) && IslandTool.chosen(defaults, withHidden: true).contains(.lock))

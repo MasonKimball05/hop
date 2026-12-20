@@ -4,12 +4,29 @@ import SwiftUI
 
 /// What's on the island's All Tools page, in order. The first few are on Home too.
 enum IslandTool: String, CaseIterable, Identifiable {
-    case timer, music, files, system
-    case askClaude, claudeCode, dictate, disks
-    case copyText, askArea
-    case explain, clipboard, snippets, menus
-    case convert, download, pickColor, keepAwake
-    case darkMode, microphone, sleepDisplays, lock
+    case timer, music
+    case files, convert, download
+    case system, disks, network, battery
+    case askClaude, claudeCode, dictate, windows
+    case screen, copyText, askArea, explain, menus, pickColor
+    case clipboard, snippets
+    case controls, keepAwake, darkMode, microphone, sleepDisplays, lock
+
+    /// The tool whose page this is on, for those that aren't on All Tools themselves.
+    var parent: IslandTool? {
+        switch self {
+        case .convert, .download: .files
+        case .disks, .network, .battery: .system
+        case .copyText, .askArea, .explain, .menus, .pickColor: .screen
+        case .keepAwake, .darkMode, .microphone, .sleepDisplays, .lock: .controls
+        default: nil
+        }
+    }
+
+    /// What's on All Tools, of `tools`: not what's inside another, or a page that would be empty.
+    static func top(_ tools: [IslandTool]) -> [IslandTool] {
+        tools.filter { tool in tool.parent == nil && (![.screen, .controls].contains(tool) || tools.contains { $0.parent == tool }) }
+    }
 
     static let home: [IslandTool] = [.timer, .askClaude, .dictate, .system]
 
@@ -19,9 +36,14 @@ enum IslandTool: String, CaseIterable, Identifiable {
         switch self {
         case .timer: "Timer"
         case .system: "System"
+        case .screen: "Screen Tools"
+        case .controls: "Controls"
         case .files: "Files"
         case .claudeCode: "Claude Code"
         case .disks: "Disks"
+        case .network: "Network"
+        case .battery: "Battery"
+        case .windows: "Move Window"
         case .keepAwake: "Keep Awake"
         case .explain: "Explain Text"
         case .menus: "Search Menus"
@@ -46,9 +68,14 @@ enum IslandTool: String, CaseIterable, Identifiable {
         switch self {
         case .timer: "timer"
         case .system: "gauge.with.dots.needle.50percent"
+        case .screen: "viewfinder"
+        case .controls: "switch.2"
         case .files: "tray.full"
         case .claudeCode: ClaudeMark.standIn
         case .disks: "internaldrive"
+        case .network: "network"
+        case .battery: "battery.75percent"
+        case .windows: "rectangle.split.2x2"
         case .keepAwake: "mug"
         case .explain: "text.magnifyingglass"
         case .menus: "filemenu.and.selection"
@@ -74,10 +101,15 @@ enum IslandTool: String, CaseIterable, Identifiable {
         switch self {
         case .timer: .timer
         case .system: .system
+        case .screen: .screen
+        case .controls: .controls
         case .music: .music
         case .files: .shelf
         case .claudeCode: .claude
         case .disks: .disks
+        case .network: .network
+        case .battery: .battery
+        case .windows: .windows
         case .keepAwake: .awake
         default: nil
         }
@@ -115,7 +147,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
     /// app, so it's taken from whichever app had it.
     static let suggested: [String: Shortcut] = {
         func keys(_ code: Int, _ letter: String) -> Shortcut { .init(keyCode: code, modifiers: Shortcut.control | Shortcut.option, key: letter) }
-        return [openKey: keys(34, "I"), timer.key: keys(17, "T"), system.key: keys(1, "S"), disks.key: keys(32, "U"), menus.key: keys(3, "F"), music.key: keys(38, "J"), files.key: keys(37, "L"), claudeCode.key: keys(16, "Y"), keepAwake.key: keys(40, "K"), clipboard.key: keys(11, "B"),
+        return [openKey: keys(34, "I"), timer.key: keys(17, "T"), system.key: keys(1, "S"), disks.key: keys(32, "U"), network.key: keys(31, "O"), battery.key: keys(4, "H"), windows.key: keys(5, "G"), menus.key: keys(3, "F"), music.key: keys(38, "J"), files.key: keys(37, "L"), claudeCode.key: keys(16, "Y"), keepAwake.key: keys(40, "K"), clipboard.key: keys(11, "B"),
                 convert.key: keys(15, "R"), download.key: keys(13, "W"), pickColor.key: keys(35, "P"), snippets.key: keys(45, "N"), microphone.key: keys(46, "M")]
     }()
 
@@ -123,10 +155,13 @@ enum IslandTool: String, CaseIterable, Identifiable {
 
     static let orderKey = "island.tools", hiddenKey = "island.toolsHidden", homeKey = "island.home"
 
+    /// Whether there's anything here for it.
+    var isAvailable: Bool { self != .battery || BatteryStats.isThere }
+
     /// All Tools, in your order; `withHidden` for Settings, which shows them all.
     static func chosen(_ defaults: UserDefaults = .standard, withHidden: Bool = false) -> [IslandTool] {
         Island.arranged(allCases.map(\.rawValue), order: defaults.stringArray(forKey: orderKey) ?? [],
-                        hidden: withHidden ? [] : defaults.stringArray(forKey: hiddenKey) ?? []).compactMap { IslandTool(rawValue: $0) }
+                        hidden: withHidden ? [] : defaults.stringArray(forKey: hiddenKey) ?? []).compactMap { IslandTool(rawValue: $0) }.filter(\.isAvailable)
     }
 
     /// The four on Home.
@@ -148,9 +183,9 @@ enum IslandTool: String, CaseIterable, Identifiable {
         activities.contains { activity in
             switch self {
             case .timer: activity.kind == .focus || activity.kind == .rest
-            case .keepAwake: activity.kind == .awake
+            case .keepAwake, .controls: activity.kind == .awake
             case .music: activity.kind == .music && !activity.isQuiet
-            case .files: activity.kind == .shelf
+            case .files: [.shelf, .convert, .download].contains(activity.kind)
             case .claudeCode: activity.kind == .claude
             case .convert: activity.kind == .convert
             case .download: activity.kind == .download
@@ -163,10 +198,14 @@ enum IslandTool: String, CaseIterable, Identifiable {
 /// Every tool, as tiles.
 struct IslandMenu: View {
     let model: IslandModel
+    /// For the page of a tool that's only a place for others.
+    var parent: IslandTool?
+
+    private var tools: [IslandTool] { parent.map { parent in model.tools.filter { $0.parent == parent } } ?? IslandTool.top(model.tools) }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Island.cardGap), count: Island.menuColumns), spacing: Island.cardGap) {
-            ForEach(model.tools) { tool in
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Island.cardGap), count: parent == nil ? Island.menuColumns : max(tools.count, 1)), spacing: Island.cardGap) {
+            ForEach(tools) { tool in
                 IslandTile(title: tool.title, symbol: tool.symbol, shortcut: model.shortcuts[tool], isOn: tool.isOn(model.activities)) { model.choose(tool) }
                     .contextMenu { Button(model.shortcuts[tool] == nil ? "Set Shortcut\u{2026}" : "Change Shortcut\u{2026}") { model.close(); model.setShortcut(tool) } }
                     .frame(height: Island.tileHeight)
@@ -190,7 +229,7 @@ struct IslandTile: View {
             VStack(spacing: 4) {
                 IslandSymbol(name: symbol, size: 17).frame(height: 22)
                     .foregroundStyle(isOn || isPointed ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.primary.opacity(0.85)))
-                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(isPointed ? .primary : .secondary)
                 if let shortcut {
                     Text(shortcut).font(.system(size: 9.5)).foregroundStyle(.secondary).opacity(0.8).lineLimit(1)
@@ -363,6 +402,7 @@ struct IslandAwake: View {
 // MARK: System
 
 struct IslandSystem: View {
+    let model: IslandModel
     @State private var stats = SystemStats()
 
     var body: some View {
@@ -371,10 +411,11 @@ struct IslandSystem: View {
                 part("Processor", "cpu", stats.processor.map(Self.percent), stats.processor).gridCellColumns(2)
                 part("Memory", "memorychip", stats.memory.map(Self.percent), stats.memory).gridCellColumns(2)
                 part("Battery", Self.batterySymbol(stats.battery),
-                     stats.battery.map { "\($0.percent)%" } ?? "None", stats.battery.map { Double($0.percent) / 100 }).gridCellColumns(2)
+                     stats.battery.map { "\($0.percent)%" } ?? "None", stats.battery.map { Double($0.percent) / 100 })
+                    .modifier(Leads(to: stats.battery == nil ? nil : .battery, model)).gridCellColumns(2)
             }
             GridRow {
-                part("Free Space", "internaldrive", stats.disk.map { "\(Int((Double($0.free) / 1e9).rounded())) GB" }, stats.disk?.share).gridCellColumns(3)
+                part("Free Space", "internaldrive", stats.disk.map { "\(Int((Double($0.free) / 1e9).rounded())) GB" }, stats.disk?.share).modifier(Leads(to: .disks, model)).gridCellColumns(3)
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Network", systemImage: "network").font(.system(size: 11)).foregroundStyle(.secondary)
                     HStack(spacing: 12) {
@@ -386,6 +427,7 @@ struct IslandSystem: View {
                     .frame(height: 32)
                 }
                 .modifier(Box())
+                .modifier(Leads(to: .network, model))
                 .gridCellColumns(3)
             }
         }
@@ -407,6 +449,20 @@ struct IslandSystem: View {
         }
         .modifier(Box())
         .accessibilityElement(children: .combine)
+    }
+
+    /// Click it for the page with the rest.
+    private struct Leads: ViewModifier {
+        let tool: IslandTool?
+        let model: IslandModel
+        init(to tool: IslandTool?, _ model: IslandModel) { (self.tool, self.model) = (tool, model) }
+
+        func body(content: Content) -> some View {
+            if let tool, model.tools.contains(tool) {
+                Button { model.choose(tool) } label: { content.contentShape(Rectangle()) }.buttonStyle(.plain).help("Show \(tool.title)")
+                    .contextMenu { Button(model.shortcuts[tool] == nil ? "Set Shortcut\u{2026}" : "Change Shortcut\u{2026}") { model.close(); model.setShortcut(tool) } }
+            } else { content }
+        }
     }
 
     private struct Box: ViewModifier {

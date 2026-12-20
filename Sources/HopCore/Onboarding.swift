@@ -13,13 +13,16 @@ public enum WhatsNew {
     public static let entries: [Entry] = [
         Entry(version: "1.5.0", items: [
             "Hop\u{2019}s island, around the camera notch: what\u{2019}s going on sits beside the camera, and messages drop out of it. Click it or scroll down on it for search, what\u{2019}s running and your tools",
-            "Music: see what\u{2019}s playing in Music or Spotify, with its cover, and play, pause, skip or move along in it. Eclipse\u{2019}s tabs show too, with a version of Eclipse that can",
+            "Music: see what\u{2019}s playing in Music or Spotify, with its cover, and play, pause, skip, shuffle, repeat or move along in it. A star makes a song in Music a favorite. Eclipse\u{2019}s tabs show too, with a version of Eclipse that can",
+            "Playlists on the Music page starts one of yours, in order or shuffled, or a song you played lately. Choose Music or Spotify for it in Settings, under Island",
             "Files: drag one anywhere and the island opens to keep it at hand, convert it or ask Claude about it. Kept files stay where they are, and drag out again",
-            "Claude Code: which sessions are working, which have finished and which need you, and a word when a long one is done",
-            "A timer, Keep Awake, your disks, and how busy the processor, memory and battery are",
-            "Right-click a tool for a shortcut that opens it from any app",
+            "Claude Code: which sessions are working, which have finished and which need you, and a word when a long one is done. Click one to go to it, or right-click it for its folder",
+            "A timer, Keep Awake, your disks, and how busy the processor and memory are",
+            "Network: how fast it\u{2019}s going, which apps are using it, and a speed test. Battery: how long is left, what\u{2019}s using it and its health, and a word when it gets down to 20% and 10%",
+            "Move Window puts the window you\u{2019}re using in a half, quarter or third of the screen",
+            "Screen Tools copies text off the screen, picks a color and more; Controls has Dark Mode, Mute Mic, Lock and others. Right-click a tool for a shortcut that opens it from any app",
             "Choose what it shows, how it opens and which tools it has in Settings \u{25B8} Island, or turn it off there",
-            "What sits beside the camera keeps clear of the menus and icons there (with Accessibility allowed). To see more of the menu bar, tuck it into the notch: scroll up on it, or click the arrow beside its gear",
+            "What sits beside the camera keeps clear of the menus and icons there (with Accessibility allowed). To see more of the menu bar, tuck it into the notch: swipe up or right on it, or click the arrow beside its gear. Swipe left to bring it back",
             "Focus sessions and Eclipse keep in step: ending Hop\u{2019}s session in Eclipse ends it in Hop, one you started in Eclipse yourself is left alone, and Eclipse joins in if you open it partway through. This needs the next version of Eclipse",
         ]),
         Entry(version: "1.4.0", items: [

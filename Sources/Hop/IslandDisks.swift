@@ -58,7 +58,7 @@ struct IslandDisks: View {
             }
             .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        .modifier(DiskBox(height: 76))
+        .modifier(IslandBox(height: 76))
         .accessibilityElement(children: .combine)
     }
 
@@ -66,30 +66,13 @@ struct IslandDisks: View {
         let samples = stats.samples
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                rate("Read", "arrow.down", stats.samples.last?.read, theme.gradient.first ?? theme.accent)
-                rate("Write", "arrow.up", stats.samples.last?.written, theme.gradient.count > 1 ? theme.gradient.last! : .white.opacity(0.6))
+                rate("Read", "arrow.down", stats.samples.last?.read, IslandGraph.color(second: false, theme))
+                rate("Write", "arrow.up", stats.samples.last?.written, IslandGraph.color(second: true, theme))
             }
             .frame(width: 118, alignment: .leading)
-            Canvas { context, size in
-                let most = max(samples.map { max($0.read, $0.written) }.max() ?? 0, 1_000_000)
-                func line(_ value: (DiskStats.Sample) -> Double) -> Path {
-                    var path = Path()
-                    // The newest is always at the right edge.
-                    for (index, sample) in samples.enumerated() {
-                        let x = size.width * (1 - Double(samples.count - 1 - index) / Double(DiskStats.mostSamples - 1))
-                        let point = CGPoint(x: x, y: (size.height - 3) * (1 - value(sample) / most) + 1.5)
-                        if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                    }
-                    return path
-                }
-                let style = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
-                context.stroke(line { $0.written }, with: .color(theme.gradient.count > 1 ? theme.gradient.last! : .white.opacity(0.6)), style: style)
-                context.stroke(line { $0.read }, with: .color(theme.gradient.first ?? theme.accent), style: style)
-            }
-            .frame(height: 44)
-            .accessibilityHidden(true)
+            IslandGraph(first: samples.map(\.read), second: samples.map(\.written), floor: 1_000_000).frame(height: 44)
         }
-        .modifier(DiskBox(height: 68))
+        .modifier(IslandBox(height: 68))
     }
 
     private func rate(_ name: String, _ symbol: String, _ value: Double?, _ color: Color) -> some View {
@@ -103,33 +86,24 @@ struct IslandDisks: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func condition(_ health: DiskHealth?) -> some View {
-        Group {
-            if let health, health.hasDetails {
-                HStack(spacing: 4) {
-                    detail("Health", health.life.map { "\($0)%" })
-                    detail("Temp", health.temperature.map { Measurement(value: Double($0), unit: UnitTemperature.celsius).formatted(.measurement(width: .narrow, usage: .general, numberFormatStyle: .number.precision(.fractionLength(0)))) })
-                    detail("Written", health.written.map(Self.size))
-                    detail("Read", health.read.map(Self.size))
-                    detail("Power-ons", health.powerCycles.map { $0.formatted() })
-                    detail("Hours on", health.hoursOn.map { $0.formatted() })
-                }
-                .help("SMART status: \(health.status ?? "not given")")
-            } else {
-                Label(health?.status.map { "SMART status: \($0)" } ?? (health == nil ? "Reading its health\u{2026}" : "This disk doesn\u{2019}t report its health"),
-                      systemImage: "waveform.path.ecg")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+    /// In a line: whether it's healthy, how much life it has left and how warm it is.
+    private func condition(_ health: DiskHealth?) -> some View {
+        let isWell = health?.isWell
+        return HStack(spacing: 8) {
+            Image(systemName: isWell == false ? "exclamationmark.triangle.fill" : "waveform.path.ecg").foregroundStyle(isWell == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.accent))
+            switch isWell {
+            case true?: Text("Healthy").fontWeight(.semibold)
+            case false?: Text(health?.life == 0 ? "Past its rated life" : "Has a problem: back it up").fontWeight(.semibold)
+            case nil: Text(health == nil ? "Reading its health\u{2026}" : "This disk doesn\u{2019}t report its health").foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
+            Text([health?.life.flatMap { $0 > 0 ? "\($0)% of its life left" : nil },
+                  health?.temperature.map { Measurement(value: Double($0), unit: UnitTemperature.celsius).formatted(.measurement(width: .narrow, usage: .general, numberFormatStyle: .number.precision(.fractionLength(0)))) }]
+                .compactMap { $0 }.joined(separator: " \u{00B7} "))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        .modifier(DiskBox(height: 50))
-    }
-
-    private func detail(_ name: String, _ value: String?) -> some View {
-        VStack(spacing: 2) {
-            Text(value ?? "\u{2013}").font(.system(size: 12.5, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-            Text(name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
-        }
-        .frame(maxWidth: .infinity)
+        .font(.system(size: 12.5)).lineLimit(1)
+        .modifier(IslandBox(height: 36))
         .accessibilityElement(children: .combine)
     }
 
@@ -142,17 +116,6 @@ struct IslandDisks: View {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
             }
             if disk.isInternal, Integrations.isOn(.sweep) { IslandButton(title: "Clean Up") { model.close(); model.cleanUp() } }
-        }
-    }
-
-    private struct DiskBox: ViewModifier {
-        let height: CGFloat
-        func body(content: Content) -> some View {
-            content
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: height)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 }

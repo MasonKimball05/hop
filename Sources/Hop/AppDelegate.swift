@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let island = IslandController()
     private let shelf = ShelfStore(folder: ConfigFile.folder)
     private let claudeCode = ClaudeWatcher()
+    private let batteryWatcher = BatteryWatcher()
     private let media = MediaController()
     /// Downloads and conversions that failed, so each is said once.
     private var failed: Set<UUID> = []
@@ -52,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Diagnostics.start()
+        NetworkStats.start()
         TextRecognition.warmUp()
         panel = LauncherPanel(rootView: LauncherView(model: model))
         panel.onResignKey = { [weak self] in self?.hidePanel() }
@@ -295,6 +297,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
                             action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
         }
+        batteryWatcher.isLow = { [weak self] percent in
+            Toast.show("\(percent)% battery left", symbol: "battery.25percent",
+                       action: .init(title: "Show", symbol: "battery.25percent") { [weak self] in _ = self?.island.toggle(.battery) })
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         settings.islandChanged = { [weak self] in self?.updateIsland() }
         updateIsland()
@@ -310,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         claudeCode.update(ClaudeWatcher.isOn && island.panel != nil)
         syncIsland()
         media.update(MediaController.isOn && island.panel != nil)
+        batteryWatcher.update(BatteryWatcher.isOn && island.panel != nil)
     }
 
     /// Gives the island what's going on now.
@@ -372,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .timer: showActivity(.focus)
         case .awake: showActivity(.awake)
         case .home, .menu: showPanel()
-        case .system, .disks, .music, .shelf, .claude: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
+        case .system, .disks, .network, .battery, .windows, .screen, .controls, .music, .playlists, .shelf, .claude: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
         }
     }
 
@@ -394,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let command = SystemCommand.all.first(where: { $0.name == name }) { model.run(command) }
         }
         switch tool {
-        case .timer, .music, .files, .claudeCode, .system, .disks, .keepAwake: break
+        case .timer, .music, .files, .claudeCode, .system, .disks, .network, .battery, .windows, .screen, .controls, .keepAwake: break
         case .explain: explainSelection()
         case .menus: model.showAgain(.command(LauncherModel.menuPage))
         case .askClaude: showAsk()

@@ -51,6 +51,30 @@ struct IslandPlayerButtons: View {
     }
 }
 
+/// Shuffle, repeat or favorite: in the theme's colour while it's on.
+private struct IslandModeButton: View {
+    let name: String
+    let symbol: String
+    let isOn: Bool
+    /// The side it's at the end of, to line up with what's above and below.
+    let edge: Alignment
+    let press: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: press) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isOn ? AnyShapeStyle(theme.accent) : AnyShapeStyle(.secondary))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 30, height: 34, alignment: edge).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
 /// Home's card for what's playing.
 struct IslandMusicCard: View {
     let player: MediaController
@@ -112,6 +136,7 @@ struct IslandMusic: View {
                 } else if let blocked = player.blocked.first {
                     IslandButton(title: "Let Hop Control \(blocked.name)\u{2026}") { model.close(); player.allow(blocked) }
                 }
+                IslandButton(title: "Playlists") { model.go(.playlists) }
                 if let media = player.shown, player.all.count < 3 {
                     IslandButton(title: media.id == .music ? "Open Music" : media.id == .spotify ? "Open Spotify" : "Go to Tab") { model.close(); player.show(media) }
                 }
@@ -128,27 +153,47 @@ struct IslandMusic: View {
             Text("Nothing\u{2019}s playing").fontWeight(.semibold)
             Text(EclipseControl.canControlMedia ? "Music, Spotify and Eclipse show here" : "Music and Spotify show here")
                 .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            IslandButton(title: "Open Music") { model.close(); MediaController.open(PlayerEvents.musicID) }.fixedSize()
+            IslandButton(title: "Open \(MusicApp.chosen.name)") { model.close(); MediaController.open(MusicApp.chosen.bundleID) }.fixedSize()
         }
-        .frame(height: 134)
+        .frame(height: 178)
         .frame(maxWidth: .infinity)
     }
 
     private func playing(_ media: Media) -> some View {
         VStack(spacing: 10) {
             HStack(spacing: 14) {
-                IslandCover(image: player.cover(media), size: 100)
+                IslandCover(image: player.cover(media), size: 96)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(media.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    Text(media.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                     Text([media.artist, media.album].compactMap { $0 }.joined(separator: " \u{2014} "))
-                        .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer(minLength: 0)
-                    IslandPlayerButtons(player: player, media: media, isBig: true).frame(maxWidth: .infinity)
+                        .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
                 }
-                .padding(.vertical, 6)
+                Spacer(minLength: 0)
+                if let isFavorite = player.modes(media).isFavorite {
+                    IslandModeButton(name: isFavorite ? "Remove from Favorites" : "Favorite", symbol: isFavorite ? "star.fill" : "star", isOn: isFavorite, edge: .trailing) {
+                        player.change(.favorite(!isFavorite), for: media)
+                    }
+                }
             }
-            .frame(height: 100)
+            .frame(height: 96)
             IslandSeekBar(media: media) { player.send(.seek, to: media, seconds: $0) }.id(media.id)
+            // Play is in the middle of the island, whether or not the two at the ends are there.
+            ZStack {
+                IslandPlayerButtons(player: player, media: media, isBig: true)
+                HStack {
+                    let modes = player.modes(media)
+                    if let shuffles = modes.shuffles {
+                        IslandModeButton(name: "Shuffle", symbol: "shuffle", isOn: shuffles, edge: .leading) { player.change(.shuffle(!shuffles), for: media) }
+                    }
+                    Spacer()
+                    if let repeats = modes.repeats {
+                        IslandModeButton(name: repeats == .one ? "Repeat One" : "Repeat", symbol: repeats == .one ? "repeat.1" : "repeat", isOn: repeats != .off, edge: .trailing) {
+                            player.change(.repeats(PlayModes.next(after: repeats, in: media.id)), for: media)
+                        }
+                    }
+                }
+            }
+            .frame(height: 38)
         }
     }
 }

@@ -53,8 +53,14 @@ final class ClaudeWatcher {
         return all.filter { kill($0.process, 0) == 0 || errno == EPERM }
     }
 
-    /// Brings the app it's in forward: Claude, a terminal or an editor.
-    static func show(_ session: ClaudeSession) { app(running: session.process)?.activate() }
+    /// Brings the app it's in forward: Claude, at that session, or a terminal or an editor.
+    static func show(_ session: ClaudeSession) {
+        let app = app(running: session.process)
+        guard let link = session.link, let claude = app?.bundleURL else { app?.activate(); return }
+        NSWorkspace.shared.open([link], withApplicationAt: claude, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if error != nil { Task { @MainActor in app?.activate() } }
+        }
+    }
 
     /// Whether you're in that app already.
     static func isInFront(_ session: ClaudeSession) -> Bool {

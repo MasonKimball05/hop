@@ -103,3 +103,17 @@ import Testing
 
     @Test func clock() { #expect(Media.clock(187.9) == "3:07" && Media.clock(3765) == "1:02:45" && Media.clock(-1) == "0:00") }
 }
+
+@Suite struct PlayModesTests {
+    @Test func repeatGoesRound() {
+        #expect(PlayModes.next(after: .off, in: .music) == .all && PlayModes.next(after: .all, in: .music) == .one && PlayModes.next(after: .one, in: .music) == .off)
+        #expect(PlayModes.next(after: .all, in: .spotify) == .off)
+    }
+
+    @Test func changesOnlyWhatWasPressed() {
+        var modes = PlayModes(shuffles: false, repeats: .off, isFavorite: nil)
+        modes.apply(.shuffle(true))
+        modes.apply(.repeats(.one))
+        #expect(modes == PlayModes(shuffles: true, repeats: .one, isFavorite: nil))
+    }
+}

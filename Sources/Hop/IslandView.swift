@@ -99,11 +99,12 @@ final class IslandModel {
 
     var wanted: Island.Stage {
         Island.stage(isOpen: isOpen, message: message?.size, dictating: words != nil, dropping: drop.map { $0.isNear ? $0.places.count : 0 },
-                     isWaiting: offer != nil && !isTucked, page: page, count: count, activities: isTucked && !isOpen ? [] : activities)
+                     isWaiting: offer != nil && !isTucked, page: page, count: count,
+                     headings: ClaudeSession.headings(claude?.sessions ?? []), activities: isTucked && !isOpen ? [] : activities)
     }
     private var count: Int {
         switch page {
-        case .menu: tools.count
+        case .menu: IslandTool.top(tools).count
         case .shelf: shelf?.files.count ?? 0
         case .claude: claude?.sessions.count ?? 0
         default: 0
@@ -184,30 +185,29 @@ struct IslandView: View {
         case .beside:
             let layout = Island.layout(in: model.room)
             if let activity = Island.beside(model.atRest), layout != .none {
-                HStack(spacing: 8) {
-                    if layout == .right || layout == .symbolRight { Spacer(minLength: 0) }
-                    if activity.kind == .music, let player = model.player, let media = player.shown, let cover = player.cover(media) {
-                        IslandCover(image: cover, size: 22)
-                    } else {
-                        IslandSymbol(name: activity.kind.symbol, size: 13, weight: .semibold)
-                    }
-                    if layout == .split { Spacer() }
-                    if layout == .symbolLeft || layout == .symbolRight {
-                        EmptyView()
-                    } else if let value = activity.value {
-                        Text(value).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 52, alignment: .trailing)
-                    } else {
-                        switch activity.kind {
-                        case .music: MovingBars()
-                        case .over: Text("Next?").font(.system(size: 12.5, weight: .semibold))
-                        default: Image(systemName: "ellipsis").symbolEffect(.variableColor.iterative)
+                Group {
+                    if layout == .split {
+                        HStack(spacing: 0) {
+                            symbol(of: activity)
+                            Spacer()
+                            // Up to the camera's edge and no further.
+                            value(of: activity).frame(maxWidth: layout.sides.right - (activity.words == nil ? 14 : 8), alignment: .trailing)
                         }
+                        .padding(.leading, 14)
+                        .padding(.trailing, activity.words == nil ? 14 : 8)
+                    } else {
+                        // Together at the outer end: what's left over is black beside the black camera.
+                        let isLeft = layout == .left || layout == .symbolLeft, isSmall = layout == .symbolLeft || layout == .symbolRight
+                        HStack(spacing: 7) {
+                            symbol(of: activity)
+                            if !isSmall { value(of: activity) }
+                        }
+                        .padding(isLeft ? .leading : .trailing, isSmall ? 10 : 14)
+                        .frame(width: max(layout.sides.left, layout.sides.right), alignment: isLeft ? .leading : .trailing)
+                        .frame(maxWidth: .infinity, alignment: isLeft ? .leading : .trailing)
                     }
-                    if layout == .left || layout == .symbolLeft { Spacer(minLength: 0) }
                 }
                 .foregroundStyle(theme.accent)
-                .padding(.horizontal, layout == .symbolLeft || layout == .symbolRight ? 10 : 14)
                 .frame(height: model.notch.height)
                 .transition(.opacity)
             }
@@ -223,7 +223,27 @@ struct IslandView: View {
                     .transition(Self.arrive)
             }
         case .dropping(let places): dropping(places > 0).transition(Self.arrive)
-        case .open(let page, _): self.page(page).id(page).transition(Self.arrive)
+        case .open(let page, _, _): self.page(page).id(page).transition(Self.arrive)
+        }
+    }
+
+    @ViewBuilder private func symbol(of activity: Island.Activity) -> some View {
+        if activity.kind == .music, let player = model.player, let media = player.shown, let cover = player.cover(media) {
+            IslandCover(image: cover, size: 22)
+        } else {
+            IslandSymbol(name: activity.kind.symbol, size: 13, weight: .semibold)
+        }
+    }
+
+    @ViewBuilder private func value(of activity: Island.Activity) -> some View {
+        if let value = activity.words ?? activity.value {
+            Text(value).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+        } else {
+            switch activity.kind {
+            case .music: MovingBars()
+            case .over: Text("Next?").font(.system(size: 12.5, weight: .semibold))
+            default: Image(systemName: "ellipsis").symbolEffect(.variableColor.iterative)
+            }
         }
     }
 
@@ -340,7 +360,7 @@ struct IslandView: View {
             // On either side of the camera.
             HStack(spacing: 6) {
                 if page != .home {
-                    corner("Back", "chevron.left") { model.go(page == .menu ? .home : .menu) }
+                    corner("Back", "chevron.left") { model.go(page.back) }
                     Text(page.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
                 Spacer()
@@ -354,11 +374,17 @@ struct IslandView: View {
                 case .home: home
                 case .menu: IslandMenu(model: model)
                 case .music: if let player = model.player { IslandMusic(model: model, player: player) }
+                case .playlists: if let player = model.player { IslandPlaylists(model: model, player: player) }
                 case .shelf: if let shelf = model.shelf { IslandShelf(model: model, shelf: shelf) }
                 case .claude: if let claude = model.claude { IslandClaude(model: model, claude: claude) }
                 case .timer: IslandTimer(model: model)
-                case .system: IslandSystem()
+                case .system: IslandSystem(model: model)
                 case .disks: IslandDisks(model: model)
+                case .network: IslandNetwork(model: model)
+                case .battery: IslandBattery(model: model)
+                case .windows: IslandWindows(model: model)
+                case .screen: IslandMenu(model: model, parent: .screen)
+                case .controls: IslandMenu(model: model, parent: .controls)
                 case .awake: IslandAwake(model: model)
                 }
             }
@@ -380,16 +406,33 @@ struct IslandView: View {
 }
 
 extension Island.Page {
+    /// Where Back goes.
+    var back: Island.Page {
+        switch self {
+        case .home, .menu: .home
+        case .playlists: .music
+        case .disks, .network, .battery: .system
+        case .awake: .controls
+        default: .menu
+        }
+    }
+
     var title: String {
         switch self {
         case .home: "Hop"
         case .menu: "All Tools"
         case .music: "Music"
+        case .playlists: "Play"
         case .shelf: "Files"
         case .claude: "Claude Code"
         case .timer: "Timer"
         case .system: "System"
         case .disks: "Disks"
+        case .network: "Network"
+        case .battery: "Battery"
+        case .windows: "Move Window"
+        case .screen: "Screen Tools"
+        case .controls: "Controls"
         case .awake: "Keep Awake"
         }
     }

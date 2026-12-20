@@ -30,7 +30,6 @@ final class DiskStats {
     /// Bytes a second, oldest first.
     private(set) var samples: [Sample] = []
     private var chosen: Disk.ID?
-    nonisolated static let mostSamples = 60
 
     @ObservationIgnored private var last: (id: Disk.ID, read: UInt64, written: UInt64, at: ContinuousClock.Instant)?
     @ObservationIgnored private var asked: Set<Disk.ID> = []
@@ -66,7 +65,7 @@ final class DiskStats {
             let seconds = (at - last.at) / .seconds(1)
             if seconds > 0.1 {
                 samples.append(.init(read: Double(now.read - last.read) / seconds, written: Double(now.written - last.written) / seconds))
-                if samples.count > Self.mostSamples { samples.removeFirst(samples.count - Self.mostSamples) }
+                if samples.count > IslandGraph.most { samples.removeFirst(samples.count - IslandGraph.most) }
             }
         }
         last = (disk.id, now.read, now.written, at)
