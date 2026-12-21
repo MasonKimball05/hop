@@ -5,6 +5,8 @@
 A small keyboard launcher for macOS, in the spirit of Raycast and Spotlight.
 Press **⌥ Space**, type, press **Return**.
 
+**[See it in pictures: a walk through Hop](walkthrough.md)**
+
 Hop works on its own. It also works with a few other apps and servers (Daybook, Eclipse,
 a shelf library, Job Tracker, homebase, Wort, Sweep), and each one's commands appear only when it's on
 the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
