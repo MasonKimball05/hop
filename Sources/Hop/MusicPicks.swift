@@ -55,17 +55,21 @@ final class MusicPicks {
     func openApp() async {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else { return }
         state = .loading
+        state = await Self.open(url) { [weak self] in await self?.load(); return self?.state ?? .closed }
+    }
+
+    /// `look` says how it is now, once a second until it's open.
+    static func open(_ url: URL, _ look: () async -> State) async -> State {
         let quietly = NSWorkspace.OpenConfiguration()
         quietly.activates = false
         _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: quietly)
         for _ in 0..<10 {
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            await load()
-            if state != .closed { return }
-            state = .loading
+            guard !Task.isCancelled else { break }
+            let now = await look()
+            if now != .closed { return now }
         }
-        state = .closed
+        return .closed
     }
 
     /// `shuffled` is nil for a song, which leaves the app's own setting alone.

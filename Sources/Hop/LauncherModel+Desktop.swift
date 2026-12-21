@@ -76,6 +76,16 @@ extension LauncherModel {
         }
     }
 
+    /// Copies a downloaded file to the library.
+    func addToLibrary(_ file: URL) async throws {
+        switch shelfToken() {
+        case .failure(let problem): throw ServiceError.message(problem.message)
+        case .success(let token):
+            let base = UserDefaults.standard.string(forKey: "shelfURL").flatMap(URL.init(string:)) ?? ShelfSearchClient.defaultBase
+            try await ShelfSearchClient(base: base, token: token).add(file)
+        }
+    }
+
     struct TokenProblem: Error { let message: String }
 
     /// The library token, read from Media Player's Keychain entry (Settings ▸ Library

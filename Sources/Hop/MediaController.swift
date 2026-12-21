@@ -1,13 +1,13 @@
 import AppKit
 import HopCore
 
-/// What's playing in Music, Spotify and Eclipse, for the island.
+/// What's playing in Music, Spotify, Eclipse and Media Player, for the island.
 ///
 /// Each says when something changes, so nothing is polled but the position, and that only
 /// while its page is showing. Music and Spotify tell every app the song; the cover, the
 /// position and the buttons need macOS's permission to control them, which is asked for
-/// when you press something, never just because a song came on. Eclipse only says that
-/// something changed, and Hop asks it what.
+/// when you press something, never just because a song came on. Eclipse and Media Player only
+/// say that something changed, and Hop asks them what.
 @MainActor @Observable
 final class MediaController {
     static let onKey = "island.media"
@@ -30,6 +30,8 @@ final class MediaController {
     @ObservationIgnored private var listener: Listener?
     @ObservationIgnored private var loading: Set<String> = []
     @ObservationIgnored private var asking: Task<Void, Never>?
+    @ObservationIgnored private var askingPlayer: Task<Void, Never>?
+    @ObservationIgnored private let mediaPlayer = MediaPlayerControl()
     @ObservationIgnored private var stale: Task<Void, Never>?
     @ObservationIgnored private var paused = PausedMedia()
     @ObservationIgnored private var keeping: Task<Void, Never>?
@@ -58,6 +60,7 @@ final class MediaController {
             listener?.stop()
             listener = nil
             asking?.cancel()
+            askingPlayer?.cancel()
             stale?.cancel()
             keeping?.cancel()
             keeping = nil
@@ -90,8 +93,14 @@ final class MediaController {
                 let access = await Task.detached { PlayerEvents.access(id) }.value
                 if access == .denied || access == .notAsked { blocked.append(Blocked(id: id, name: "Eclipse")) }
             }
+            let offersPlayer = MediaPlayerControl.isRunning && MediaPlayerControl.isOffered
+            if offersPlayer {
+                let access = await Task.detached { PlayerEvents.access(MediaPlayerControl.bundleID) }.value
+                if access == .denied || access == .notAsked { blocked.append(Blocked(id: MediaPlayerControl.bundleID, name: "Media Player")) }
+            }
             if blocked != self.blocked { self.blocked = blocked }
             lookAtEclipse()
+            if offersPlayer { lookAtPlayer() }
         }
     }
 
@@ -105,7 +114,7 @@ final class MediaController {
             try? await Task.sleep(for: .seconds(3))
             turn += 1
             guard !Task.isCancelled, let media = shown else { continue }
-            if let id = PlayerEvents.bundleID(media.id) {
+            if media.id == .mediaPlayer { lookAtPlayer() } else if let id = PlayerEvents.bundleID(media.id) {
                 await readPosition(id, media.id)
                 // Asking Spotify takes a script, so less often.
                 if media.id == .music || modes[media.id] == nil || turn % 5 == 0 { await readModes(media) }
@@ -144,6 +153,29 @@ final class MediaController {
                 let playing = await EclipseControl.nowPlaying()
                 guard !Task.isCancelled else { return }
                 if let playing { return set(playing, from: { if case .eclipse = $0 { true } else { false } }) }
+            }
+        }
+    }
+
+    fileprivate func lookAtPlayer() {
+        askingPlayer?.cancel()
+        askingPlayer = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            for wait in [0, 5, 20] {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled, listener != nil, MediaPlayerControl.isRunning, MediaPlayerControl.isOffered else { return }
+                let access = await Task.detached { PlayerEvents.access(MediaPlayerControl.bundleID) }.value
+                guard access == .allowed else {
+                    let id = MediaPlayerControl.bundleID
+                    if access != .notRunning, !Task.isCancelled, !blocked.contains(where: { $0.id == id }) { blocked.append(Blocked(id: id, name: "Media Player")) }
+                    return
+                }
+                let before = modeChanges
+                guard let now = try? await mediaPlayer.nowPlaying() as (media: Media, modes: PlayModes)?? else { continue }
+                guard !Task.isCancelled else { return }
+                // Pressed since it was asked, it would say what it was before.
+                if before == modeChanges, modes[.mediaPlayer] != now?.modes { modes[.mediaPlayer] = now?.modes }
+                return set((now?.media).map { [$0] } ?? [], from: { $0 == .mediaPlayer })
             }
         }
     }
@@ -207,7 +239,8 @@ final class MediaController {
     }
 
     private func readModes(_ media: Media) async {
-        guard let id = PlayerEvents.bundleID(media.id) else { return }
+        // Media Player says with what's playing.
+        guard media.id != .mediaPlayer, let id = PlayerEvents.bundleID(media.id) else { return }
         let before = modeChanges
         let now = await Task.detached { PlayerEvents.access(id) == .allowed ? PlayerEvents.modes(id) : nil }.value
         guard let now, before == modeChanges, !Task.isCancelled, now != modes[media.id] else { return }
@@ -231,6 +264,7 @@ final class MediaController {
                 case .spotify:
                     let url = await Task.detached { PlayerEvents.access(PlayerEvents.spotifyID) == .allowed ? PlayerEvents.spotifyCover() : nil }.value
                     data = if let url { await Self.fetch(url) } else { nil }
+                case .mediaPlayer: data = await mediaPlayer.cover(track)
                 case .eclipse:
                     guard let url = media.cover else { return }
                     data = await Self.fetch(url)
@@ -271,6 +305,13 @@ final class MediaController {
                 if await !EclipseControl.control(control, tab: tab, seconds: seconds) { refused(media) }
                 return
             }
+            if media.id == .mediaPlayer {
+                do { try await mediaPlayer.send(control, item: media.track, seconds: seconds) } catch {
+                    Self.say(error, from: media.id.name)
+                    refused(media)
+                }
+                return
+            }
             guard let id = PlayerEvents.bundleID(media.id) else { return }
             let wasBlocked = blocked.contains { $0.id == id }
             do {
@@ -289,6 +330,13 @@ final class MediaController {
         modeChanges += 1
         modes[media.id, default: PlayModes()].apply(change)
         let mine = modeChanges
+        if media.id == .mediaPlayer {
+            Task {
+                do { try await mediaPlayer.change(change, item: media.track) } catch { Self.say(error, from: media.id.name) }
+                if mine == modeChanges { lookAtPlayer() }
+            }
+            return
+        }
         Task {
             do { try await Task.detached { try PlayerEvents.change(change, to: id, track: media.track) }.value } catch PlayerEvents.Failure.notAllowed {
                 Self.explainPermission(media.id.name)
@@ -316,6 +364,15 @@ final class MediaController {
             loading = []
             look()
             all.forEach { loadCover($0) }
+        }
+    }
+
+    /// Why Media Player didn't do something.
+    static func say(_ error: Error, from name: String) {
+        switch error as? MediaPlayerControl.Failure {
+        case .notAllowed: explainPermission(name)
+        case .refused(let why): Toast.show(String(why.trimmingCharacters(in: .punctuationCharacters).prefix(120)), symbol: "exclamationmark.circle")
+        default: Toast.show("\(name) didn\u{2019}t answer", symbol: "exclamationmark.circle")
         }
     }
 
@@ -356,7 +413,7 @@ private final class Listener: NSObject {
         super.init()
         let center = DistributedNotificationCenter.default()
         for (name, action) in [("com.apple.Music.playerInfo", #selector(music)), ("com.spotify.client.PlaybackStateChanged", #selector(spotify)),
-                               (Eclipse.mediaChanged, #selector(eclipse))] {
+                               (Eclipse.mediaChanged, #selector(eclipse)), (MediaPlayerControl.changed, #selector(mediaPlayer))] {
             center.addObserver(self, selector: action, name: .init(name), object: nil, suspensionBehavior: .deliverImmediately)
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(quit), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
@@ -374,6 +431,7 @@ private final class Listener: NSObject {
         controller?.heard(media, from: .spotify)
     }
     @objc private func eclipse(_ note: Notification) { controller?.lookAtEclipse() }
+    @objc private func mediaPlayer(_ note: Notification) { controller?.lookAtPlayer() }
     @objc private func quit(_ note: Notification) {
         guard let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier else { return }
         controller?.quit(id)

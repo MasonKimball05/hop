@@ -16,7 +16,7 @@ final class VideoDownloader {
         var lookUpPause = Duration.milliseconds(500)
     }
 
-    struct Job: Identifiable {
+    struct Job: Identifiable, Equatable {
         enum State: Equatable {
             case waiting
             case running(VideoDownload.Progress)
@@ -27,7 +27,12 @@ final class VideoDownloader {
         let id = UUID()
         let video: VideoDownload.Video
         let choice: VideoDownload.Choice
+        var subtitles = VideoDownload.Subtitles.none
+        var after = AfterDownload()
         var state = State.waiting
+        /// How copying it to the library is going, once it's downloaded.
+        var sending: Sending?
+        enum Sending: Equatable { case going, done, failed(String) }
 
         var isActive: Bool {
             switch state {
@@ -59,6 +64,11 @@ final class VideoDownloader {
     /// After anything a row shows changes.
     var changed: () -> Void = {}
     var finished: (Job) -> Void = { _ in }
+    /// Plays what's done, and copies a file to the library, for jobs that ask for it.
+    var play: ([URL]) -> Void = { _ in }
+    var send: (URL) async throws -> Void = { _ in }
+    /// Done, and to be played together once nothing's left: each would stop the one before.
+    private var toPlay: [URL] = []
 
     private var processes: [Job.ID: Process] = [:]
     private var moving: Set<Job.ID> = []
@@ -73,6 +83,7 @@ final class VideoDownloader {
     /// Sites send video and sound apart; ffmpeg puts them together.
     var isReady: Bool { isInstalled && VideoDownload.tool("ffmpeg", in: setup.tools) != nil }
     var active: [Job] { jobs.filter(\.isActive) }
+    var sending: [Job] { jobs.filter { $0.sending == .going } }
 
     // MARK: What's at a link
 
@@ -120,9 +131,9 @@ final class VideoDownloader {
 
     // MARK: Downloads
 
-    func download(_ videos: [VideoDownload.Video], as choice: VideoDownload.Choice) {
+    func download(_ videos: [VideoDownload.Video], as choice: VideoDownload.Choice, subtitles: VideoDownload.Subtitles = .none, after: AfterDownload = .init()) {
         // Newest first, but a playlist downloads (and lists) from its top.
-        jobs.insert(contentsOf: videos.map { Job(video: $0, choice: choice) }, at: 0)
+        jobs.insert(contentsOf: videos.map { Job(video: $0, choice: choice, subtitles: subtitles, after: after) }, at: 0)
         startNext()
     }
 
@@ -144,6 +155,7 @@ final class VideoDownloader {
             try? FileManager.default.removeItem(at: work(id))
         }
         startNext()
+        playIfDone()
     }
 
     func cancelAll() { for job in active { remove(job.id) } }
@@ -170,7 +182,7 @@ final class VideoDownloader {
             try? FileManager.default.removeItem(at: work)
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             update(id, .running(.init(stage: "Starting", percent: nil)))
-            processes[id] = try run(VideoDownload.arguments(for: job.choice, of: job.video.url, into: work), line: { [weak self] line in
+            processes[id] = try run(VideoDownload.arguments(for: job.choice, of: job.video.url, subtitles: job.subtitles, into: work), line: { [weak self] line in
                 guard let progress = VideoDownload.Progress(line: line) else { return }
                 self?.update(id, .running(progress))
             }, ended: { [weak self] status, _, errors in
@@ -188,6 +200,7 @@ final class VideoDownloader {
         } else {
             try? FileManager.default.removeItem(at: work(id))
             update(id, .failed(VideoDownload.error(in: errors) ?? "yt-dlp stopped (exit \(status))"))
+            playIfDone()
         }
         startNext()
     }
@@ -195,17 +208,21 @@ final class VideoDownloader {
     /// Off the main thread: it can be a long copy to another disk, or wait while macOS
     /// asks whether Hop may use the Downloads folder.
     private func save(_ id: Job.ID) {
-        let work = work(id), folder = setup.folder()
+        guard let job = jobs.first(where: { $0.id == id }) else { return }
+        let work = work(id), folder = setup.folder(), keeps = !job.subtitles.isEmpty
+            && job.subtitles.keepsFiles(for: job.choice)
         update(id, .running(.init(stage: "Saving to \(folder.lastPathComponent)", percent: nil)))
         moving.insert(id)
         Task {
-            let result = await Task.detached { Result { try VideoDownload.moveResult(from: work, to: folder) } }.value
+            let result = await Task.detached { Result { try VideoDownload.moveResult(from: work, to: folder, keepingSubtitles: keeps) } }.value
             moving.remove(id)
             switch result {
-            case .success(let file):
+            case .success(let files):
                 try? FileManager.default.removeItem(at: work)
-                update(id, .finished(file))
+                if job.after.plays { toPlay.append(files[0]) }
+                update(id, .finished(files[0]))
                 if let job = jobs.first(where: { $0.id == id }) { finished(job) }
+                if job.after.isSent { copy(files, of: id) }
             case .failure(let problem as VideoDownload.Problem):
                 try? FileManager.default.removeItem(at: work)
                 update(id, .failed(problem.message))
@@ -214,7 +231,34 @@ final class VideoDownloader {
                 update(id, .failed(denied ? "Hop isn\u{2019}t allowed to save in \(folder.lastPathComponent): see System Settings \u{25B8} Privacy & Security \u{25B8} Files & Folders"
                     : "Couldn\u{2019}t save it in \(folder.lastPathComponent): \(error.localizedDescription)"))
             }
+            playIfDone()
         }
+    }
+
+    private func playIfDone() {
+        guard active.isEmpty, !toPlay.isEmpty else { return }
+        play(toPlay)
+        toPlay = []
+    }
+
+    private func copy(_ files: [URL], of id: Job.ID) {
+        setSending(id, .going)
+        Task {
+            do {
+                for file in files { try await send(file) }
+                setSending(id, .done)
+            } catch let error as ServiceError {
+                setSending(id, .failed(error.localizedDescription))
+            } catch {
+                setSending(id, .failed("Couldn\u{2019}t reach the library"))
+            }
+        }
+    }
+
+    private func setSending(_ id: Job.ID, _ sending: Job.Sending) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].sending = sending
+        changed()
     }
 
     private func work(_ id: Job.ID) -> URL { setup.work.appending(path: id.uuidString) }

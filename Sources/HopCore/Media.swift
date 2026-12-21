@@ -3,7 +3,7 @@ import Foundation
 /// A song or video that's playing (or paused) in another app.
 public struct Media: Equatable, Sendable, Identifiable {
     public enum Source: Hashable, Sendable {
-        case music, spotify
+        case music, spotify, mediaPlayer
         /// One of Eclipse's tabs, by its id.
         case eclipse(tab: String)
     }
@@ -26,6 +26,7 @@ public struct Media: Equatable, Sendable, Identifiable {
     /// Names this one song, so its cover is fetched once.
     public var track: String
     public var can: Set<Control>
+    public var isVideo = false
 
     public init(id: Source, title: String, artist: String? = nil, album: String? = nil, isPlaying: Bool, duration: Double? = nil, position: Double? = nil,
                 asOf: Date = .now, cover: URL? = nil, track: String, can: Set<Control> = [.toggle, .next, .previous, .seek]) {
@@ -82,6 +83,18 @@ public struct Media: Equatable, Sendable, Identifiable {
         if let speed = seconds("Erat"), speed > 0 { self.speed = speed }
     }
 
+    /// Media Player's answer to "now playing", by the same codes. Its `track` is what it calls
+    /// the file, to be sent back with a command; the file itself it keeps to itself.
+    public init?(mediaPlayer info: [String: String], now: Date = .now) {
+        var info = info
+        info["Eimg"] = nil
+        guard let media = Media(eclipse: info, now: now), let item = Self.text(info["ID  "]) else { return nil }
+        self = media
+        id = .mediaPlayer
+        track = item
+        isVideo = info["Ekin"] != "audio"
+    }
+
     /// Whether nothing happened between these two but time passing.
     public func isSame(as later: Media) -> Bool {
         var moved = self
@@ -132,11 +145,16 @@ public struct PlayModes: Equatable, Sendable {
         self.track = track
     }
 
+    /// As Media Player says with what it's playing.
+    public init(mediaPlayer info: [String: String]) {
+        self.init(shuffles: info["Eshf"].map { $0 == "on" }, repeats: info["Erpt"].flatMap(Repeat.init(rawValue:)))
+    }
+
     /// What its button does next. Spotify only lets other apps turn repeat on or off.
     public static func next(after now: Repeat, in source: Media.Source) -> Repeat {
         switch now {
         case .off: .all
-        case .all: source == .music ? .one : .off
+        case .all: source == .spotify ? .off : .one
         case .one: .off
         }
     }

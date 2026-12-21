@@ -29,4 +29,27 @@ enum Shell {
             return output
         }.value
     }
+
+    /// What a tool printed, however it ended, without its error messages. One that's still
+    /// going after `timeout` seconds is stopped; -1 when it couldn't be started.
+    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], timeout: Double) async -> (status: Int32, text: String) {
+        await Task.detached {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(filePath: tool)
+            process.arguments = arguments
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return (-1, "") }
+            let id = process.processIdentifier
+            let stop = DispatchWorkItem { kill(id, SIGKILL) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            // It has closed its output, so it's as good as done.
+            stop.cancel()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        }.value
+    }
 }

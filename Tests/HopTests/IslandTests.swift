@@ -166,6 +166,7 @@ import Testing
         let island = IslandController()
         var pointer = CGPoint.zero
         island.mayShow = true
+        island.isCovered = { _ in false }
         island.pointerAt = { pointer }
         island.update()
         let panel = try #require(island.panel)
@@ -176,6 +177,25 @@ import Testing
         panel.host.pointerMoved()
         #expect(island.pressed() && island.model.isOpen)
         #expect(!island.pressed()) // open, the click is for what's in it
+    }
+
+    @Test(.enabled(if: NSScreen.screens.contains { $0.safeAreaInsets.top > 0 }, "needs a notch"))
+    func hidesForFullScreenApps() throws {
+        let island = IslandController()
+        var isFull = false
+        island.mayShow = true
+        island.isCovered = { _ in isFull }
+        island.update()
+        let panel = try #require(island.panel)
+        panel.alphaValue = 0.01
+        defer { island.close(); panel.orderOut(nil) }
+        #expect(panel.isVisible)
+        isFull = true
+        island.update()
+        #expect(!panel.isVisible)
+        isFull = false
+        island.update()
+        #expect(panel.isVisible)
     }
 
     @Test func toolsAreRealAndFitTheGrid() {

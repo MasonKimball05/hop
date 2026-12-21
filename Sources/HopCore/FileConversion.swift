@@ -139,19 +139,27 @@ public enum SafeSave {
     private static let saving = NSLock()
 
     /// Moves `file` into `folder`; when its name is taken it gets " 2", " 3"…
-    public static func move(_ file: URL, into folder: URL) throws -> URL {
+    public static func move(_ file: URL, into folder: URL) throws -> URL { try move(file, with: [], into: folder)[0] }
+
+    /// With files named after it ("Film.en.srt"), which keep matching its name.
+    public static func move(_ file: URL, with others: [URL], into folder: URL) throws -> [URL] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = file.deletingPathExtension().lastPathComponent
         // One at a time: two finishing together could find the same name free, and the
         // second move would replace the first one's file.
         return try saving.withLock {
-            var target = folder.appending(path: file.lastPathComponent), count = 1
-            while FileManager.default.fileExists(atPath: target.path) {
-                count += 1
-                target = folder.appending(path: "\(name) \(count).\(file.pathExtension)")
+            let all = [file] + others
+            func targets(_ count: Int) -> [URL] {
+                all.map { file in
+                    let own = file.lastPathComponent
+                    return folder.appending(path: count > 1 && own.hasPrefix(name) ? "\(name) \(count)" + own.dropFirst(name.count) : own)
+                }
             }
-            try FileManager.default.moveItem(at: file, to: target)
-            return target
+            var count = 1
+            while targets(count).contains(where: { FileManager.default.fileExists(atPath: $0.path) }) { count += 1 }
+            let moved = targets(count)
+            for (file, target) in zip(all, moved) { try FileManager.default.moveItem(at: file, to: target) }
+            return moved
         }
     }
 }

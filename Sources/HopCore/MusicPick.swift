@@ -6,11 +6,29 @@ public struct MusicPick: Equatable, Identifiable, Codable, Sendable {
     public let id: String
     public var title: String
     public var detail: String?
+    /// Only for what's in Media Player.
+    public var isVideo: Bool?
 
     public init(id: String, title: String, detail: String? = nil) {
         self.id = id
         self.title = title
         self.detail = detail
+    }
+
+    /// A file Media Player played lately, by its codes: with where it stopped, when it isn't done.
+    public init?(recent info: [String: String]) {
+        guard let id = info["ID  "], !id.isEmpty, let title = info["Ettl"], !title.isEmpty else { return nil }
+        func seconds(_ code: String) -> Double? { info[code].flatMap(Double.init).flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+        let length = seconds("Edur").map(Media.clock)
+        let detail = seconds("Epos").map { at in "Stopped at \(Media.clock(at))" + (length.map { " of \($0)" } ?? "") } ?? length
+        self.init(id: id, title: title, detail: detail)
+        isVideo = info["Ekin"] != "audio"
+    }
+
+    /// A playlist saved in Media Player.
+    public init?(playlist info: [String: String]) {
+        guard let id = info["ID  "], !id.isEmpty, let title = info["Ettl"], !title.isEmpty else { return nil }
+        self.init(id: id, title: title, detail: info["Ecnt"].flatMap(Int.init).map { $0 == 1 ? "1 item" : "\($0) items" })
     }
 
     /// Spotify's address for a playlist, album or song, from a link someone shared or the

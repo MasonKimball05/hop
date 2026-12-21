@@ -7,6 +7,7 @@ extension Island.Activity.Kind {
     /// What Settings offers, each with the kinds it's for. A session that ran out always shows.
     static let groups: [(name: String, title: String, kinds: [Self])] = [
         ("focus", "Focus sessions and breaks", [.focus, .rest]), ("files", "Converting and downloading", [.convert, .download]),
+        ("github", "GitHub checks running", [.github]),
         ("music", "What\u{2019}s playing", [.music]), ("claude", "Claude Code working", [.claude]),
         ("awake", "Keep Awake", [.awake]), ("shelf", "How many files are kept", [.shelf])]
 
@@ -21,7 +22,7 @@ extension Island {
     @MainActor
     static func activities(focus: FocusTimer.Session?, remaining: Int, conversions: [FileConverter.Job],
                            downloads: [VideoDownloader.Job], awake: KeepAwake.Until?, awakeSummary: String?, media: Media? = nil,
-                           claude: [ClaudeSession] = [], shelf: [URL] = []) -> [Activity] {
+                           claude: [ClaudeSession] = [], github: GitHubActivity? = nil, shelf: [URL] = []) -> [Activity] {
         var all: [Activity] = []
         if let focus {
             let length = focus.end.timeIntervalSince(focus.start)
@@ -38,6 +39,12 @@ extension Island {
         if let job = downloading.first(where: { $0.state != .waiting }) ?? downloading.first {
             let progress: VideoDownload.Progress? = if case .running(let progress) = job.state { progress } else { nil }
             all.append(files(.download, job.video.title, progress?.stage ?? "Waiting its turn", progress?.percent, others: downloading.count - 1))
+        }
+        let going = github?.going(now: .now) ?? []
+        if let first = going.first {
+            var checks = Activity(.github, first.title, detail: going.count > 1 ? "\(first.detail) \u{00B7} \(going.count - 1) more" : first.detail)
+            checks.words = going.count > 1 ? "\(going.count) running" : "Running"
+            all.append(checks)
         }
         if let media {
             var music = Activity(.music, media.title, detail: media.artist)

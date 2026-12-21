@@ -34,7 +34,8 @@ extension LauncherModel {
 
     func addClip(_ text: String) {
         clipboard.add(text)
-        if mode == .clipboard { refreshKeepingSelection() }
+        // The Download page offers a link that's been copied.
+        if mode == .clipboard { refreshKeepingSelection() } else { downloadsChanged() }
     }
 
     func clearClipboardHistory() {
