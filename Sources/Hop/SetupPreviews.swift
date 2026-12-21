@@ -67,6 +67,15 @@ final class SetupPreviews: NSObject {
         add("A Message", to: menu) { _ in
             if !island.say("Made \u{201C}Trip.mp4\u{201D}", symbol: "checkmark.circle.fill") { Toast.show("The island isn\u{2019}t showing", symbol: "eye") }
         }
+        add("Checks Running", to: menu) { _ in
+            var checks = Island.Activity(.github, "hop", detail: "CI running")
+            checks.words = "Running"
+            island.set([checks])
+        }
+        add("Checks Failed", to: menu) { _ in
+            let show = FocusNextPanel.Choice(title: "Show", symbol: "arrow.up.forward") { Toast.show("Preview: this would open the run", symbol: "eye") }
+            if !island.say("CI failed on hop", symbol: "xmark.circle.fill", action: show) { Toast.show("The island isn\u{2019}t showing", symbol: "eye") }
+        }
         add("What\u{2019}s Next?", to: menu) { _ in
             func choice(_ title: String, _ symbol: String) -> FocusNextPanel.Choice {
                 .init(title: title, symbol: symbol) { Toast.show("Preview: this would start it", symbol: "eye") }

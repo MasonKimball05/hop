@@ -11,6 +11,16 @@ public enum WhatsNew {
     }
 
     public static let entries: [Entry] = [
+        Entry(version: "1.6.0", items: [
+            "GitHub in the island: your pull requests by what they need, reviews asked of you, and the latest runs. It uses the gh command\u{2019}s sign-in and only reads; without gh it isn\u{2019}t there",
+            "While your checks run it says so beside the camera, and a message drops out of the notch when they pass or fail, a release is out, or someone wants your review. Change what it says in Settings \u{25B8} Island",
+            "Media Player in the island: what it\u{2019}s playing with a picture from it, the buttons, shuffle and repeat, and under Playlists what you were watching and your saved playlists. This needs the next version of Media Player",
+            "Download has its own page in the island: copy a link, paste it there, and pick the format, quality and subtitles, or which of a playlist\u{2019}s videos to get",
+            "More ways to save a video: MKV up to the sharpest there is, sound as Opus, FLAC or WAV, and subtitles as separate files, inside the video or both. Hop can play it in Media Player or send a copy to your library when it\u{2019}s done",
+            "Download Video always offers the next one, and a link you copied already can be downloaded again another way",
+            "The island hides for full screen apps and videos on macOS 27 too",
+            "Move Window is in Screen Tools now, to make room",
+        ]),
         Entry(version: "1.5.0", items: [
             "Hop\u{2019}s island, around the camera notch: what\u{2019}s going on sits beside the camera, and messages drop out of it. Click it or scroll down on it for search, what\u{2019}s running and your tools",
             "Music: see what\u{2019}s playing in Music or Spotify, with its cover, and play, pause, skip, shuffle, repeat or move along in it. A star makes a song in Music a favorite. Eclipse\u{2019}s tabs show too, with a version of Eclipse that can",

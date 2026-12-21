@@ -32,6 +32,8 @@ final class IslandController {
     private(set) var panel: IslandPanel?
     /// Not from the test runner: it would cover the notch of whoever runs them.
     var mayShow = Bundle.main.bundleURL.pathExtension == "app"
+    /// Whether an app is full screen there; checks say for themselves.
+    var isCovered: (NSScreen) -> Bool = { IslandController.isFullScreen($0) }
     private var notch = CGRect.zero
     private var monitors: [Any] = []
     /// Only while it's put away.
@@ -42,6 +44,8 @@ final class IslandController {
     /// Opened with a shortcut, so it stays up even where it would hide.
     private var isSummoned = false
     private var escape: HotKey?
+    /// One of its menus is open, which can reach past its edge.
+    private var isInMenu = false
     private var closedAt = ContinuousClock.now - .seconds(60)
     private var watching: Task<Void, Never>?
     /// Where the pointer is; a stand-in in checks.
@@ -451,16 +455,18 @@ final class IslandController {
         if let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] event in
             let isLeft = event.type == .leftMouseDown && !event.modifierFlags.contains(.control)
             // Where it's still growing there's nothing drawn yet, and the click goes to what's behind.
-            MainActor.assumeIsolated { if let self, !(isLeft && self.pressed()) { self.close() } }
+            MainActor.assumeIsolated { if let self, !self.isInMenu, !(isLeft && self.pressed()) { self.close() } }
         }) { monitors.append(outside) }
         if let own = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
-            MainActor.assumeIsolated { if let self, event.window !== self.panel { self.close() } }
+            MainActor.assumeIsolated { if let self, !self.isInMenu, event.window !== self.panel { self.close() } }
             return event
         }) { monitors.append(own) }
 
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.spaceChanged() }
         observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.spaceChanged() }
+        observe(.default, NSMenu.didBeginTrackingNotification) { $0.isInMenu = true; $0.hover?.cancel() }
+        observe(.default, NSMenu.didEndTrackingNotification) { $0.isInMenu = false; $0.openOrCloseForPointer() }
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ act: @escaping @MainActor (IslandController) -> Void) {
@@ -502,7 +508,7 @@ final class IslandController {
     private func openOrCloseForPointer() {
         let inside = model.isPointed
         hover?.cancel()
-        guard Self.opensOnHover, inside != model.isOpen, model.message == nil, model.offer == nil, model.drop == nil else { return }
+        guard Self.opensOnHover, inside != model.isOpen, !isInMenu, model.message == nil, model.offer == nil, model.drop == nil else { return }
         // Not for a pointer just passing by, and not the moment it slips off the edge.
         hover = Task {
             try? await Task.sleep(for: .seconds(inside ? Self.wait : 0.35))
@@ -525,12 +531,14 @@ final class IslandController {
         Task {
             try? await Task.sleep(for: .milliseconds(700))
             showOrHide()
+            try? await Task.sleep(for: .milliseconds(1300))
+            showOrHide()
         }
     }
 
     private func showOrHide() {
         guard let panel, let screen = Self.notchScreen else { return }
-        if Self.isOn(Self.fullScreenKey), Self.isFullScreen(screen) {
+        if Self.isOn(Self.fullScreenKey), isCovered(screen) {
             guard model.words == nil, !(isSummoned && model.isOpen) else { return } // once it's done
             close()
             panel.orderOut(nil)
@@ -551,6 +559,8 @@ final class IslandController {
         return Island.isFullScreen(
             frame,
             menuBars: frames { $0[kCGWindowLayer as String] as? Int == menuLevel && $0[kCGWindowOwnerName as String] as? String == "Window Server" },
+            fullScreenBars: frames { $0[kCGWindowOwnerName as String] as? String == "MenuBarAgent" },
+            docks: frames { $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.dockWindow)) && $0[kCGWindowOwnerName as String] as? String == "Dock" },
             windows: frames { $0[kCGWindowLayer as String] as? Int == 0 },
             hidesMenuBar: UserDefaults.standard.bool(forKey: "_HIHideMenuBar"))
     }

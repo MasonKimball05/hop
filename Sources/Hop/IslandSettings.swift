@@ -26,6 +26,8 @@ struct IslandSettings: View {
     @State private var newName = ""
     @State private var newLink = ""
     @AppStorage(ClaudeWatcher.onKey) private var claude = true
+    @AppStorage(GitHubWatcher.onKey) private var github = true
+    @AppStorage(GitHubWatcher.newsKey) private var githubNews = true
     @AppStorage(ClaudeWatcher.newsKey) private var claudeNews = true
     @State private var isAllowed = AXIsProcessTrusted()
     @State private var quiet: Set<String> = []
@@ -73,7 +75,7 @@ struct IslandSettings: View {
                     Section("Music") {
                         Toggle(isOn: $media) {
                             Text("Show what\u{2019}s playing")
-                            Text("From Music, Spotify and Eclipse, with its cover and buttons. macOS asks before Hop can control each one.")
+                            Text("From Music, Spotify, Eclipse\(MediaPlayerApp.url == nil ? "" : ", Media Player"), with its cover and buttons. macOS asks before Hop can control each one.")
                         }
                         if media { musicApp }
                     }
@@ -90,6 +92,20 @@ struct IslandSettings: View {
                         }
                         if claude { Toggle("Say when one finishes or needs you", isOn: $claudeNews) }
                     }
+                    if GitHubWatcher.isThere {
+                        Section("GitHub") {
+                            Toggle(isOn: $github) {
+                                Text("Show your pull requests and runs")
+                                Text("Through the gh command and its sign-in, every couple of minutes, and more often while checks run. Hop only reads; it never sees your password or token.")
+                            }
+                            if github {
+                                Toggle(isOn: $githubNews) {
+                                    Text("Say when checks finish, a release is out or someone wants your review")
+                                    Text("Checks count when they\u{2019}re for your own pull requests and pushes.")
+                                }
+                            }
+                        }
+                    }
                     homeRow
                     allTools
                     Section {
@@ -101,7 +117,7 @@ struct IslandSettings: View {
         .formStyle(.grouped)
         .onAppear(perform: load)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isAllowed = AXIsProcessTrusted() }
-        .onChange(of: [isOn, hides, fits, media, opensForFiles, claude, lowBattery]) { changed() }
+        .onChange(of: [isOn, hides, fits, media, opensForFiles, claude, github, lowBattery]) { changed() }
     }
 
     private var opening: some View {
@@ -122,7 +138,7 @@ struct IslandSettings: View {
 
     private var beside: some View {
         Section {
-            ForEach(Island.Activity.Kind.groups, id: \.name) { group in
+            ForEach(Island.Activity.Kind.groups.filter { $0.name != "github" || GitHubWatcher.isThere }, id: \.name) { group in
                 Toggle(group.title, isOn: Binding(get: { !quiet.contains(group.name) }, set: { on in
                     if on { quiet.remove(group.name) } else { quiet.insert(group.name) }
                     save(Array(quiet).sorted(), Island.Activity.Kind.quietKey)
@@ -191,7 +207,7 @@ struct IslandSettings: View {
                     home[place] = tool
                     save(home.map(\.rawValue), IslandTool.homeKey)
                 })) {
-                    ForEach(IslandTool.allCases.filter { $0.parent == nil }) { label($0).tag($0) }
+                    ForEach(IslandTool.allCases.filter { $0.parent == nil && $0.isAvailable }) { label($0).tag($0) }
                     ForEach(IslandTool.allCases.filter { parent in IslandTool.allCases.contains { $0.parent == parent } }) { parent in
                         Section("In \(parent.title)") { ForEach(IslandTool.allCases.filter { $0.parent == parent && $0.isAvailable }) { label($0).tag($0) } }
                     }
@@ -289,7 +305,7 @@ struct IslandSettings: View {
 
     private func icon(_ tool: IslandTool) -> some View {
         Group {
-            if tool.symbol == ClaudeMark.standIn, let mark = ClaudeMark.image { Image(nsImage: mark) } else { Image(systemName: tool.symbol) }
+            if let mark = IslandSymbol.mark(tool.symbol) { Image(nsImage: mark) } else { Image(systemName: tool.symbol) }
         }
     }
 

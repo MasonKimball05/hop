@@ -25,8 +25,10 @@ enum MediaPlayerApp {
     static func offers(_ file: URL) -> Bool { canPlay(file) && url != nil }
 
     /// In Media Player, or whatever opens it without that.
-    static func play(_ file: URL) {
-        guard let url else { NSWorkspace.shared.open(file); return }
-        NSWorkspace.shared.open([file], withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+    static func play(_ file: URL) { play([file]) }
+
+    static func play(_ files: [URL]) {
+        guard let url else { files.first.map { _ = NSWorkspace.shared.open($0) }; return }
+        NSWorkspace.shared.open(files, withApplicationAt: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
     }
 }

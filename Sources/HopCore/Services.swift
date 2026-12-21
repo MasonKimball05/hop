@@ -239,4 +239,24 @@ public struct ShelfSearchClient: Sendable {
         try HomebaseClient.check(response)
         return try JSONDecoder().decode(Results.self, from: data).results
     }
+
+    /// Copies a file into the library's folder for new ones. Read as it's sent, so a film is fine.
+    public func add(_ file: URL) async throws {
+        var components = URLComponents(url: base.appending(path: "api/upload"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "name", value: file.lastPathComponent)]
+        // A "+" is allowed there as it is, but read as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 120 // with nothing moving, not in all
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await session.upload(for: request, fromFile: file)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 401: throw ServiceError.message("the library rejected the token")
+        case 404, 405: throw ServiceError.message("the library isn\u{2019}t set up to take files")
+        case 409: throw ServiceError.message("the library already has a file with that name")
+        default: try HomebaseClient.check(response)
+        }
+    }
 }

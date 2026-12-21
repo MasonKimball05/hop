@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let island = IslandController()
     private let shelf = ShelfStore(folder: ConfigFile.folder)
     private let claudeCode = ClaudeWatcher()
+    private let github = GitHubWatcher()
     private let batteryWatcher = BatteryWatcher()
     private let media = MediaController()
     /// Downloads and conversions that failed, so each is said once.
@@ -297,6 +298,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
                             action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
         }
+        model.downloads.play = { MediaPlayerApp.play($0) }
+        model.downloads.send = { [weak self] in try await self?.model.addToLibrary($0) }
+        let desk = DownloadDesk(model.downloads)
+        desk.changed = { [weak self] in self?.syncIsland() }
+        desk.chooseFolder = { [weak self] in self?.chooseVideosFolder() }
+        island.model.desk = desk
+        island.model.github = github
+        github.changed = { [weak self] in self?.syncIsland() }
+        github.news = { [weak self] news in
+            guard let self, self.island.panel != nil, let first = news.first else { return }
+            let symbol = switch first.kind {
+            case .failed: "xmark.circle.fill"
+            case .asked: "eye.circle.fill"
+            case .released: "shippingbox.fill"
+            case .passed: "checkmark.circle.fill"
+            }
+            // The rest are on the page.
+            Toast.show(first.text + (news.count > 1 ? ", and \(news.count - 1) more" : ""), symbol: symbol, action: .init(title: "Show", symbol: "arrow.up.forward") { [weak self] in
+                if news.count > 1 { _ = self?.island.toggle(.github) } else { NSWorkspace.shared.open(first.url) }
+            })
+        }
         batteryWatcher.isLow = { [weak self] percent in
             Toast.show("\(percent)% battery left", symbol: "battery.25percent",
                        action: .init(title: "Show", symbol: "battery.25percent") { [weak self] in _ = self?.island.toggle(.battery) })
@@ -314,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         island.model.homeTools = IslandTool.chosenHome()
         island.update()
         claudeCode.update(ClaudeWatcher.isOn && island.panel != nil)
+        github.update(GitHubWatcher.isOn && island.panel != nil)
         syncIsland()
         media.update(MediaController.isOn && island.panel != nil)
         batteryWatcher.update(BatteryWatcher.isOn && island.panel != nil)
@@ -321,11 +344,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Gives the island what's going on now.
     private func syncIsland() {
+        island.model.desk?.sync()
         if focus.session != nil { island.endOffer() } // what's next was chosen somewhere else
         let quiet = Island.Activity.Kind.quiet()
         let all = Island.activities(focus: focus.session, remaining: focus.remaining, conversions: model.conversions.jobs,
                                      downloads: model.downloads.jobs, awake: model.awake.until, awakeSummary: model.awake.summary, media: media.shown,
-                                    claude: claudeCode.sessions, shelf: shelf.files)
+                                    claude: claudeCode.sessions, github: github.activity, shelf: shelf.files)
         island.set(all.map { activity in
             var activity = activity
             if quiet.contains(activity.kind) { activity.isQuiet = true }
@@ -378,9 +402,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch page {
         case .timer: showActivity(.focus)
         case .awake: showActivity(.awake)
+        case .download: showActivity(.download)
         case .home, .menu: showPanel()
-        case .system, .disks, .network, .battery, .windows, .screen, .controls, .music, .playlists, .shelf, .claude: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
+        case .system, .disks, .network, .battery, .windows, .screen, .controls, .music, .playlists, .shelf, .claude, .github: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
         }
+    }
+
+    /// From the island, which comes back with the page as it was.
+    private func chooseVideosFolder() {
+        island.close()
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = VideoDownloader.folder
+        panel.message = "Where should Hop save videos?"
+        panel.prompt = "Choose"
+        NSApp.activate()
+        if panel.runModal() == .OK, let url = panel.url { UserDefaults.standard.set(url.path, forKey: VideoDownloader.folderKey) }
+        _ = island.toggle(.download)
     }
 
     private func showSettings(on page: SettingsPage) {
@@ -401,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let command = SystemCommand.all.first(where: { $0.name == name }) { model.run(command) }
         }
         switch tool {
-        case .timer, .music, .files, .claudeCode, .system, .disks, .network, .battery, .windows, .screen, .controls, .keepAwake: break
+        case .timer, .music, .files, .download, .claudeCode, .github, .system, .disks, .network, .battery, .windows, .screen, .controls, .keepAwake: break
         case .explain: explainSelection()
         case .menus: model.showAgain(.command(LauncherModel.menuPage))
         case .askClaude: showAsk()
@@ -412,7 +452,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .clipboard: model.showAgain(.clipboard)
         case .snippets: model.showAgain(.snippets)
         case .convert: model.showAgain(.command(LauncherModel.convertPage))
-        case .download: model.showAgain(.command(LauncherModel.downloadPage))
         case .darkMode: run("Toggle Dark Mode")
         case .microphone: run("Toggle Microphone")
         case .sleepDisplays: run("Sleep Displays")
@@ -429,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .focus, .rest:
             showPanel()
             model.query = kind == .rest ? "break" : "focus"
-        case .over, .claude, .music, .shelf: break
+        case .over, .claude, .github, .music, .shelf: break
         }
     }
 
@@ -443,15 +482,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.habitStore?.save()
+        island.model.desk?.stop()
         model.downloads.stopAll()
         model.conversions.stopAll()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let videos = model.downloads.active.count, files = model.conversions.active.count
+        let videos = model.downloads.active.count + model.downloads.sending.count, files = model.conversions.active.count
         guard videos + files > 0 else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = [videos == 0 ? nil : videos == 1 ? "a video is still downloading" : "\(videos) videos are still downloading",
+        alert.messageText = [videos == 0 ? nil : videos == 1 ? "a video is still downloading or being sent" : "\(videos) videos are still downloading or being sent",
                              files == 0 ? nil : files == 1 ? "a file is still converting" : "\(files) files are still converting"]
             .compactMap { $0 }.joined(separator: " and ").capitalizedFirst
         alert.informativeText = "Quitting Hop stops \(videos + files == 1 ? "it" : "them")."

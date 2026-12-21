@@ -54,13 +54,18 @@ extension LauncherModel {
         }
         if let url = VideoDownload.link(fromCommand: searchText) { return foundRows(at: url) }
         guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        var out: [Row] = []
-        if let copied = clipboard.entries.max(by: { $0.copiedAt < $1.copiedAt }).flatMap({ VideoDownload.link($0.text) }),
-           !downloads.jobs.contains(where: { $0.video.url == copied }) {
-            out.append(Row(id: "download-copied", title: "Use the Link You Copied", subtitle: copied.absoluteString,
-                           icon: .symbol("doc.on.clipboard"), actionName: "See What\u{2019}s There") { [unowned self] in query = copied.absoluteString })
+        // Always a way to get the next one, above what's been downloaded.
+        let copied = clipboard.entries.max(by: { $0.copiedAt < $1.copiedAt }).flatMap { VideoDownload.link($0.text) }
+        if let copied {
+            let isAgain = downloads.jobs.contains { $0.video.url == copied }
+            return [Row(id: "download-next", title: isAgain ? "Download the Link You Copied Again" : "Use the Link You Copied", subtitle: copied.absoluteString,
+                        icon: .symbol("doc.on.clipboard"), actionName: "See What\u{2019}s There") { [unowned self] in query = copied.absoluteString }] + downloadRows
         }
-        return out + downloadRows
+        guard !downloads.jobs.isEmpty else { return [] }
+        return [Row(id: "download-next", title: "Download Another", subtitle: "Paste its link above, or copy it and press Return",
+                    icon: .symbol("plus", .systemBlue), actionName: "Paste Link") { [unowned self] in
+            if let url = readClipboard().flatMap({ VideoDownload.link($0) }) { query = url.absoluteString } else { message = "Copy a link to a video first" }
+        }] + downloadRows
     }
 
     private func foundRows(at url: URL) -> [Row] {
@@ -78,15 +83,16 @@ extension LauncherModel {
                 return [Row(id: "download-live", title: "\u{201C}\(video.title)\u{201D} is live", subtitle: "It can be downloaded once it\u{2019}s over",
                             icon: .symbol("dot.radiowaves.left.and.right"))]
             }
-            var rows = video.choices.map { choiceRow($0, title: Self.title($0, of: video), [video]) }
+            var rows = video.choices.map { choiceRow($0, title: Self.title($0, of: video), [video], of: video) }
             rows[0].section = [video.title, video.details].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
-            return rows
+            return rows + optionRows([video], of: video)
         case .found(.playlist(let list)):
             let count = list.videos.count, all = count == 1 ? "the Video" : "All \(count) Videos"
             var rows = [choiceRow(.video(maxHeight: nil), title: "Download \(all)", list.videos),
                         choiceRow(.video(maxHeight: 720), title: "Download \(all), up to 720p", list.videos),
                         choiceRow(.audio(.m4a), title: "Just the Sound of \(all)", list.videos)]
             rows[0].section = list.title
+            rows += optionRows(list.videos, of: nil)
             // The list is laid out in full, so not a whole channel of them.
             var each = list.videos.prefix(60).enumerated().map { index, video in
                 Row(id: "download-in:\(index)", title: video.title, subtitle: video.details, icon: .symbol("film"), actionName: "Choose This One") { [unowned self] in
@@ -103,23 +109,93 @@ extension LauncherModel {
         switch choice {
         case .video(nil): (video.h264Heights.first ?? video.heights.first).map { "Video, \($0)p" } ?? "Video"
         case .video(let height?): "Video, \(height)p"
-        case .sharpest: "Video, \(video.heights.first ?? 0)p"
+        case .mkv(let height): "Video, \(height ?? video.heights.first ?? 0)p"
         case .audio(let format): "Just the Sound, \(format.rawValue.uppercased())"
         }
     }
 
-    private func choiceRow(_ choice: VideoDownload.Choice, title: String, _ videos: [VideoDownload.Video]) -> Row {
+    /// What else can be asked for. Return opens a list of it.
+    private func optionRows(_ videos: [VideoDownload.Video], of video: VideoDownload.Video?) -> [Row] {
+        func row(_ id: String, _ title: String, _ now: String, _ symbol: String, _ actions: [RowAction]) -> Row {
+            Row(id: "download-" + id, title: title, subtitle: now, icon: .symbol(symbol), actionName: "", action: { [unowned self] in toggleActions() }, actions: actions)
+        }
+        func option(_ title: String, _ isOn: Bool, _ set: @escaping @MainActor () -> Void) -> RowAction {
+            RowAction(title: title, symbol: isOn ? "checkmark" : "circle") { [unowned self] in set(); refreshKeepingSelection() }
+        }
+        var formats: [RowAction] = []
+        if video?.hasVideo != false {
+            let sizes = video.map { Array($0.heights.filter { $0 >= 360 }.prefix(5)) } ?? [2160, 1440, 1080, 720]
+            formats += sizes.map { size in
+                RowAction(title: "MKV, \(video == nil ? "up to " : "")\(DownloadOptions.size(size))", symbol: "film") { [unowned self] in start(videos, .mkv(maxHeight: size), of: video) }
+            }
+        }
+        formats += (video == nil ? VideoDownload.AudioFormat.allCases.dropFirst() : VideoDownload.AudioFormat.allCases.dropFirst(2)).map { format in
+            RowAction(title: "Sound, \(DownloadOptions.Format(rawValue: format.rawValue)?.title.dropFirst(7) ?? "")", symbol: "music.note") { [unowned self] in start(videos, .audio(format), of: video) }
+        }
+        var rows = [row("formats", "Other Formats\u{2026}", "MKV, \(video == nil ? "MP3, " : "")Opus, FLAC or WAV", "square.stack", formats)]
+
+        let wanted = DownloadOptions.subtitles, used = video.map(wanted.inside) ?? wanted
+        if video.map({ !$0.subtitles.isEmpty || !$0.captions.isEmpty }) ?? true {
+            var languages: [RowAction] = []
+            if video?.hasSpoken != false {
+                languages.append(option("Spoken Language, Auto-Generated", wanted.spoken) { DownloadOptions.subtitles.spoken.toggle() })
+            }
+            for track in Self.languages(of: video, wanted: used.languages) {
+                languages.append(option(track.name, wanted.languages.contains(track.code)) { DownloadOptions.subtitles.languages.formSymmetricDifference([track.code]) })
+            }
+            if !used.isEmpty {
+                languages += VideoDownload.Subtitles.Saving.allCases.map { saving in
+                    option("Save \(DownloadOptions.title(saving))", wanted.saving == saving) { DownloadOptions.subtitles.saving = saving }
+                }
+            }
+            rows.append(row("subtitles", "Subtitles\u{2026}", used.summary, "captions.bubble", languages))
+        }
+        var after: [RowAction] = []
+        let now = DownloadOptions.after
+        if DownloadOptions.canPlay { after.append(option("Play in Media Player", now.plays) { DownloadOptions.after.plays.toggle() }) }
+        if DownloadOptions.canSend { after.append(option("Send a Copy to the Library", now.isSent) { DownloadOptions.after.isSent.toggle() }) }
+        if !after.isEmpty {
+            let on = [now.plays ? "Play it in Media Player" : nil, now.isSent ? "Send a copy to the library" : nil].compactMap { $0 }
+            rows.append(row("after", "When It\u{2019}s Done\u{2026}", on.isEmpty ? "Just save it" : on.joined(separator: ", "), "checkmark.circle", after))
+        }
+        rows[0].section = "Options"
+        return rows
+    }
+
+    /// A list short enough for ⌘K: those uploaded with it, those picked before, and your
+    /// own languages. The island has the rest.
+    private static func languages(of video: VideoDownload.Video?, wanted: Set<String>) -> [VideoDownload.Track] {
+        func track(_ code: String) -> VideoDownload.Track { .init(code: code, name: VideoDownload.language(code)) }
+        guard let video else {
+            let common = VideoDownload.commonLanguages.prefix(8)
+            return common.map(track) + wanted.subtracting(common).sorted().map(track)
+        }
+        var out = Array(video.subtitles.prefix(8))
+        let yours = Set(Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }).union(wanted)
+        out += (video.subtitles + video.captions).filter { yours.contains($0.code) }
+        var seen: Set<String> = []
+        return out.filter { seen.insert($0.code).inserted }
+    }
+
+    private func start(_ videos: [VideoDownload.Video], _ choice: VideoDownload.Choice, of video: VideoDownload.Video?) {
+        let subtitles = DownloadOptions.subtitles
+        downloads.download(videos, as: choice, subtitles: video.map(subtitles.inside) ?? subtitles, after: DownloadOptions.after)
+        query = ""
+        // On it rather than on the way to another, so ⌘K cancels it.
+        selection = rows.firstIndex { $0.id.hasPrefix("job:") } ?? 0
+        message = "Saving to \(downloads.setup.folder().lastPathComponent) \u{00B7} it carries on with Hop\u{2019}s window closed"
+    }
+
+    private func choiceRow(_ choice: VideoDownload.Choice, title: String, _ videos: [VideoDownload.Video], of video: VideoDownload.Video? = nil) -> Row {
         let (subtitle, symbol) = switch choice {
         case .video(nil): ("The best that plays anywhere", "film")
         case .video: ("A smaller file", "film")
-        case .sharpest: ("The sharpest there is, as MKV; QuickTime can\u{2019}t play it", "film.stack")
+        case .mkv: ("The sharpest there is, as MKV; QuickTime can\u{2019}t play it", "film.stack")
         case .audio(.m4a): ("Plays anywhere, in the best quality", "music.note")
-        case .audio(.mp3): ("For anything that only takes MP3", "music.note")
+        case .audio: ("For anything that only takes MP3", "music.note")
         }
         return Row(id: "download-as:\(choice)", title: title, subtitle: subtitle, icon: .symbol(symbol, .systemBlue), actionName: "Download") { [unowned self] in
-            downloads.download(videos, as: choice)
-            query = ""
-            message = "Saving to \(downloads.setup.folder().lastPathComponent) \u{00B7} it carries on with Hop\u{2019}s window closed"
+            start(videos, choice, of: video)
         }
     }
 
@@ -152,7 +228,7 @@ extension LauncherModel {
             return Row(id: id, title: job.video.title, subtitle: Self.stage(job) + " \u{00B7} \u{2318}K to cancel", icon: .symbol("arrow.down", .systemBlue),
                        accessory: Self.percent(job), actions: [cancel] + sweep)
         case .finished(let file):
-            return Row(id: id, title: job.video.title, subtitle: "In \(file.deletingLastPathComponent().lastPathComponent) \u{00B7} \(file.pathExtension.uppercased())",
+            return Row(id: id, title: job.video.title, subtitle: "In \(file.deletingLastPathComponent().lastPathComponent) \u{00B7} \(file.pathExtension.uppercased())" + (job.sending.map { " \u{00B7} " + $0.words } ?? ""),
                        icon: .symbol("checkmark", .systemGreen), actionName: "Play", action: { [unowned self] in play(file) },
                        actions: fileActions(file) + sweep, copyText: file.path, fileURL: file)
         case .failed(let problem):
@@ -176,5 +252,15 @@ extension LauncherModel {
         }
         hide()
         MediaPlayerApp.play(file)
+    }
+}
+
+extension VideoDownloader.Job.Sending {
+    var words: String {
+        switch self {
+        case .going: "Sending to the library"
+        case .done: "In the library"
+        case .failed(let why): "Not in the library: \(why)"
+        }
     }
 }

@@ -14,6 +14,7 @@ enum PlayerEvents {
         switch source {
         case .music: musicID
         case .spotify: spotifyID
+        case .mediaPlayer: MediaPlayerControl.bundleID
         case .eclipse: nil
         }
     }

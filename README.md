@@ -39,7 +39,11 @@ unexpectedly, it offers to report that the next time it opens.
   index. Recently used files first; dependency folders (node_modules, vendor, .git…) left out.
 - **Download a video** (`download <link>`, or paste the link): pick a quality or just the
   sound, and Hop saves it to Downloads (or the folder in Settings ▸ Launcher) with the
-  launcher closed. A playlist downloads whole, two at a time, or pick one from it. It runs
+  launcher closed. A playlist downloads whole, two at a time, or pick one from it. Under
+  Options are MKV, Opus, FLAC and WAV, subtitles (those uploaded, what the site wrote down
+  from the sound, and its translations) as .srt files, inside the video or both, and what to
+  do when it's done: play it in Media Player, or send a copy to the Homebase library, for
+  those who have them. The island's Download page has the same choices. It runs
   your own copy of [yt-dlp](https://github.com/yt-dlp/yt-dlp), so the command shows up once
   that's installed: `brew install yt-dlp ffmpeg`. If links stop working, `brew upgrade yt-dlp`
   is usually the fix.
@@ -101,18 +105,28 @@ unexpectedly, it offers to report that the next time it opens.
     **Playlists** there starts a playlist, in order or shuffled, or a recent song, from the music
     app chosen in Settings. Spotify doesn't share either, so add its playlists there by link;
     its recent songs are the ones Hop has seen it play.
+    [Media Player](https://github.com/MasonKimball05/Custom-Mac-Media-Player) shows there too, with a
+    version that offers it: what it's playing, and under Playlists what you were watching and
+    the playlists saved in it. Hop asks it only while it's open, and gets names, never file paths.
   - **Files**: drag a file anywhere and the island opens to keep it, convert it or ask Claude
     about it. Hop remembers where kept files are; it doesn't move or copy them.
   - **Claude Code**: which sessions need you, are working or have finished, from the small status
     files in `~/.claude/sessions`. Click one to open it, or right-click it for
     its folder in Finder or a terminal. Hop doesn't read the conversations.
+  - **GitHub** (with [`gh`](https://cli.github.com) installed and signed in): your pull requests by
+    what they need, reviews asked of you, and the latest runs of the repos you pushed to last.
+    Click one to open it; right-click for its link, or its folder if it's on this Mac. While your
+    checks run it says so beside the camera, and a message tells you when they pass or fail, a
+    release is out, or someone wants your review. Hop asks GitHub through `gh` every two minutes,
+    every 20 seconds while something runs, and only reads: it never sees your sign-in and can't
+    merge or comment. Settings ▸ Island turns it off.
   - **Network**: how fast things are moving and which apps are doing it, this Mac's address,
     and a speed test (macOS's own, against Apple's servers, only when you press it).
   - **Battery**: how long is left, how much power the Mac is using and for what, and its health.
     A message drops out of the notch at 20% and 10% (Settings can turn it off).
-  - **Move Window**: put the window you're using in a half, quarter or third of the screen.
   - **Timer, System, Disks and Keep Awake** have pages of their own.
-  - **Screen Tools** (copy text, ask about an area, explain text, search menus, pick a color) and
+  - **Screen Tools** (copy text, ask about an area, explain text, search menus, pick a color, and
+    Move Window, which puts the window you're using in a half, quarter or third of the screen) and
     **Controls** (Keep Awake, Dark Mode, Mute Mic, Screen Off, Lock) keep the rest together.
     Settings ▸ Island chooses what's in each.
 - **Launch apps** with fuzzy search: "vsc" finds Visual Studio Code. Apps you open

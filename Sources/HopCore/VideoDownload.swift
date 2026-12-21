@@ -55,6 +55,11 @@ public enum VideoDownload {
         /// every player and Apple device can show.
         public let heights: [Int]
         public let h264Heights: [Int]
+        public let picture: URL?
+        /// Uploaded with it, and made by the site: what's said, and translations of it.
+        public let subtitles: [Track]
+        public let captions: [Track]
+        public var hasSpoken: Bool { captions.contains { $0.code.hasSuffix(Track.spoken) } }
 
         init?(json: [String: Any], url asked: URL?) {
             guard let url = (json["webpage_url"] as? String ?? json["url"] as? String).flatMap({ VideoDownload.link($0) }) ?? asked else { return nil }
@@ -70,6 +75,11 @@ public enum VideoDownload {
             heights = Set(video.compactMap { $0["height"] as? Int }).sorted(by: >)
             h264Heights = Set(video.filter { ($0["vcodec"] as? String)?.hasPrefix("avc") == true }
                 .compactMap { $0["height"] as? Int }).sorted(by: >)
+            // In a playlist there's a list of them, smallest first.
+            let picture = json["thumbnail"] as? String ?? (json["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
+            self.picture = picture.flatMap { VideoDownload.link($0) }.flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+            subtitles = Track.all(json["subtitles"])
+            captions = Track.all(json["automatic_captions"])
         }
 
         /// "jawed · 0:19"
@@ -82,7 +92,7 @@ public enum VideoDownload {
         public var choices: [Choice] {
             guard hasVideo else { return [.audio(.m4a), .audio(.mp3)] }
             var out: [Choice] = [.video(maxHeight: nil)]
-            if let best = h264Heights.first, let sharpest = heights.first, sharpest > best { out.append(.sharpest) }
+            if let best = h264Heights.first, let sharpest = heights.first, sharpest > best { out.append(.mkv(maxHeight: nil)) }
             out += h264Heights.dropFirst().filter { $0 >= 360 }.prefix(3).map { .video(maxHeight: $0) }
             return out + [.audio(.m4a), .audio(.mp3)]
         }
@@ -130,13 +140,13 @@ public enum VideoDownload {
 
     // MARK: Downloading
 
-    public enum AudioFormat: String, Sendable { case m4a, mp3 }
+    public enum AudioFormat: String, CaseIterable, Sendable { case m4a, mp3, opus, flac, wav }
 
     public enum Choice: Equatable, Sendable {
         /// MP4 that plays anywhere, up to this height (nil: the best there is).
         case video(maxHeight: Int?)
-        /// The highest resolution in whatever format it comes in, as MKV.
-        case sharpest
+        /// Whatever format is sharpest, up to this height, as MKV.
+        case mkv(maxHeight: Int?)
         case audio(AudioFormat)
     }
 
@@ -144,7 +154,7 @@ public enum VideoDownload {
     private static let common = ["--ignore-config", "--no-playlist"]
     static let marker = "HOPDL|"
 
-    public static func arguments(for choice: Choice, of url: URL, into folder: URL) -> [String] {
+    public static func arguments(for choice: Choice, of url: URL, subtitles: Subtitles = .none, into folder: URL) -> [String] {
         var out = common + [
             "--newline", "--progress",
             "--progress-template", "download:\(marker)%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(info.vcodec)s",
@@ -160,12 +170,14 @@ public enum VideoDownload {
             // H.264 and AAC first, which QuickTime plays; then whatever the site has.
             out += ["-f", "bv*\(size)[vcodec^=avc]+ba[ext=m4a]/bv*\(size)[vcodec^=avc]+ba/b\(size)[ext=mp4]/bv*\(size)+ba/b\(size)/bv*+ba/b",
                     "--merge-output-format", "mp4/mkv"]
-        case .sharpest:
-            out += ["-f", "bv*+ba/b", "--merge-output-format", "mkv"]
+        case .mkv(let height):
+            let size = height.map { "[height<=?\($0)]" } ?? ""
+            out += ["-f", "bv*\(size)+ba/b\(size)/bv*+ba/b", "--merge-output-format", "mkv"]
         case .audio(let format):
-            out += ["-f", "ba/b", "-x", "--audio-format", format.rawValue, "--audio-quality", "0", "--embed-thumbnail"]
+            out += ["-f", "ba/b", "-x", "--audio-format", format.rawValue, "--audio-quality", "0"]
+            if format != .wav { out.append("--embed-thumbnail") } // which has nowhere for it
         }
-        return out + ["--", url.absoluteString]
+        return out + subtitles.arguments(for: choice) + ["--", url.absoluteString]
     }
 
     /// How far a download is, from one line of what yt-dlp prints.
@@ -195,6 +207,7 @@ public enum VideoDownload {
             }
             let stages = ["[Merger]": "Putting video and audio together", "[ExtractAudio]": "Converting the audio",
                           "[Metadata]": "Adding details", "[EmbedThumbnail]": "Adding cover art", "[ThumbnailsConvertor]": "Adding cover art",
+                          "[SubtitlesConvertor]": "Converting subtitles", "[EmbedSubtitle]": "Adding subtitles",
                           "[VideoRemuxer]": "Finishing up", "[FixupM3u8]": "Finishing up", "[FixupM4a]": "Finishing up"]
             guard let found = stages.first(where: { line.hasPrefix($0.key) }) else { return nil }
             stage = found.value
@@ -208,17 +221,26 @@ public enum VideoDownload {
         guard let line = output.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("ERROR:") }) else { return nil }
         var message = line.dropFirst("ERROR:".count).trimmingCharacters(in: .whitespaces)
         if message.hasPrefix("["), let colon = message.range(of: ": ") { message = String(message[colon.upperBound...]) }
+        if message.contains("429"), message.localizedCaseInsensitiveContains("subtitle") {
+            return "The site is turning away requests for subtitles. Try later, or without them"
+        }
         return message.isEmpty ? nil : message
     }
 
     /// Moves what a download left in `work` into `folder`, without its partial files,
-    /// and returns the file. One with that name already there stays; this one gets " 2".
-    public static func moveResult(from work: URL, to folder: URL) throws -> URL {
+    /// and returns the video or sound file, then any subtitles being kept. One with that
+    /// name already there stays; this one gets " 2", and its subtitles with it.
+    public static func moveResult(from work: URL, to folder: URL, keepingSubtitles: Bool = false) throws -> [URL] {
         let files = try FileManager.default.contentsOfDirectory(at: work, includingPropertiesForKeys: [.fileSizeKey])
             .filter { !["part", "ytdl", "temp", "tmp", "jpg", "png", "webp"].contains($0.pathExtension.lowercased()) }
         func size(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
-        guard let file = files.max(by: { size($0) < size($1) }) else { throw Problem("yt-dlp finished without making a file") }
-        return try SafeSave.move(file, into: folder)
+        let isSubtitle = { (file: URL) in subtitleEndings.contains(file.pathExtension.lowercased()) }
+        guard let file = files.filter({ !isSubtitle($0) }).max(by: { size($0) < size($1) }) else { throw Problem("yt-dlp finished without making a file") }
+        let subtitles = keepingSubtitles ? files.filter(isSubtitle).sorted { $0.lastPathComponent < $1.lastPathComponent } : []
+        for file in subtitles where file.pathExtension.lowercased() == "srt" {
+            if let text = try? String(contentsOf: file, encoding: .utf8), let fixed = unscrolled(text) { try? Data(fixed.utf8).write(to: file) }
+        }
+        return try SafeSave.move(file, with: subtitles, into: folder)
     }
 
     /// "0:19", "1:02:03"

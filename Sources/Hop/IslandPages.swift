@@ -7,8 +7,8 @@ enum IslandTool: String, CaseIterable, Identifiable {
     case timer, music
     case files, convert, download
     case system, disks, network, battery
-    case askClaude, claudeCode, dictate, windows
-    case screen, copyText, askArea, explain, menus, pickColor
+    case askClaude, claudeCode, github, dictate
+    case screen, copyText, askArea, explain, menus, pickColor, windows
     case clipboard, snippets
     case controls, keepAwake, darkMode, microphone, sleepDisplays, lock
 
@@ -17,7 +17,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         switch self {
         case .convert, .download: .files
         case .disks, .network, .battery: .system
-        case .copyText, .askArea, .explain, .menus, .pickColor: .screen
+        case .copyText, .askArea, .explain, .menus, .pickColor, .windows: .screen
         case .keepAwake, .darkMode, .microphone, .sleepDisplays, .lock: .controls
         default: nil
         }
@@ -40,6 +40,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .controls: "Controls"
         case .files: "Files"
         case .claudeCode: "Claude Code"
+        case .github: "GitHub"
         case .disks: "Disks"
         case .network: "Network"
         case .battery: "Battery"
@@ -72,6 +73,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .controls: "switch.2"
         case .files: "tray.full"
         case .claudeCode: ClaudeMark.standIn
+        case .github: GitHubMark.standIn
         case .disks: "internaldrive"
         case .network: "network"
         case .battery: "battery.75percent"
@@ -106,6 +108,8 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .music: .music
         case .files: .shelf
         case .claudeCode: .claude
+        case .github: .github
+        case .download: .download
         case .disks: .disks
         case .network: .network
         case .battery: .battery
@@ -147,7 +151,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
     /// app, so it's taken from whichever app had it.
     static let suggested: [String: Shortcut] = {
         func keys(_ code: Int, _ letter: String) -> Shortcut { .init(keyCode: code, modifiers: Shortcut.control | Shortcut.option, key: letter) }
-        return [openKey: keys(34, "I"), timer.key: keys(17, "T"), system.key: keys(1, "S"), disks.key: keys(32, "U"), network.key: keys(31, "O"), battery.key: keys(4, "H"), windows.key: keys(5, "G"), menus.key: keys(3, "F"), music.key: keys(38, "J"), files.key: keys(37, "L"), claudeCode.key: keys(16, "Y"), keepAwake.key: keys(40, "K"), clipboard.key: keys(11, "B"),
+        return [openKey: keys(34, "I"), timer.key: keys(17, "T"), system.key: keys(1, "S"), disks.key: keys(32, "U"), network.key: keys(31, "O"), battery.key: keys(4, "H"), windows.key: keys(5, "G"), menus.key: keys(3, "F"), music.key: keys(38, "J"), files.key: keys(37, "L"), claudeCode.key: keys(16, "Y"), github.key: keys(12, "Q"), keepAwake.key: keys(40, "K"), clipboard.key: keys(11, "B"),
                 convert.key: keys(15, "R"), download.key: keys(13, "W"), pickColor.key: keys(35, "P"), snippets.key: keys(45, "N"), microphone.key: keys(46, "M")]
     }()
 
@@ -156,7 +160,13 @@ enum IslandTool: String, CaseIterable, Identifiable {
     static let orderKey = "island.tools", hiddenKey = "island.toolsHidden", homeKey = "island.home"
 
     /// Whether there's anything here for it.
-    var isAvailable: Bool { self != .battery || BatteryStats.isThere }
+    var isAvailable: Bool {
+        switch self {
+        case .battery: BatteryStats.isThere
+        case .github: GitHubWatcher.isThere
+        default: true
+        }
+    }
 
     /// All Tools, in your order; `withHidden` for Settings, which shows them all.
     static func chosen(_ defaults: UserDefaults = .standard, withHidden: Bool = false) -> [IslandTool] {
@@ -187,6 +197,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
             case .music: activity.kind == .music && !activity.isQuiet
             case .files: [.shelf, .convert, .download].contains(activity.kind)
             case .claudeCode: activity.kind == .claude
+            case .github: activity.kind == .github
             case .convert: activity.kind == .convert
             case .download: activity.kind == .download
             default: false
@@ -204,7 +215,7 @@ struct IslandMenu: View {
     private var tools: [IslandTool] { parent.map { parent in model.tools.filter { $0.parent == parent } } ?? IslandTool.top(model.tools) }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Island.cardGap), count: parent == nil ? Island.menuColumns : max(tools.count, 1)), spacing: Island.cardGap) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Island.cardGap), count: parent == nil ? Island.menuColumns : Island.toolColumns(tools.count)), spacing: Island.cardGap) {
             ForEach(tools) { tool in
                 IslandTile(title: tool.title, symbol: tool.symbol, shortcut: model.shortcuts[tool], isOn: tool.isOn(model.activities)) { model.choose(tool) }
                     .contextMenu { Button(model.shortcuts[tool] == nil ? "Set Shortcut\u{2026}" : "Change Shortcut\u{2026}") { model.close(); model.setShortcut(tool) } }

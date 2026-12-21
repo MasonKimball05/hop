@@ -5,6 +5,7 @@ import SwiftUI
 struct IslandCover: View {
     let image: NSImage?
     let size: CGFloat
+    var symbol = "music.note"
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -12,7 +13,7 @@ struct IslandCover: View {
             if let image {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
-                Image(systemName: "music.note").font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(theme.accent)
+                Image(systemName: symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(theme.accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(theme.accent.opacity(0.17))
             }
         }
@@ -84,7 +85,7 @@ struct IslandMusicCard: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            IslandCover(image: player.cover(media), size: 38)
+            IslandCover(image: player.cover(media), size: 38, symbol: media.symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(media.title).fontWeight(.semibold).lineLimit(1)
                 HStack(spacing: 6) {
@@ -124,7 +125,7 @@ struct IslandMusic: View {
                     ForEach(player.all.prefix(3)) { media in
                         let isShown = media.id == player.shown?.id
                         Button { player.choose(media) } label: {
-                            Label(media.title, systemImage: media.id.symbol).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                            Label(media.title, systemImage: media.symbol).font(.system(size: 12, weight: .medium)).lineLimit(1)
                                 .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 32)
                                 .background(isShown ? AnyShapeStyle(theme.accent.opacity(0.3)) : AnyShapeStyle(.white.opacity(0.1)), in: .capsule)
                                 .contentShape(.capsule)
@@ -138,7 +139,7 @@ struct IslandMusic: View {
                 }
                 IslandButton(title: "Playlists") { model.go(.playlists) }
                 if let media = player.shown, player.all.count < 3 {
-                    IslandButton(title: media.id == .music ? "Open Music" : media.id == .spotify ? "Open Spotify" : "Go to Tab") { model.close(); player.show(media) }
+                    IslandButton(title: media.id.opening) { model.close(); player.show(media) }
                 }
             }
             .frame(height: 32)
@@ -151,7 +152,7 @@ struct IslandMusic: View {
         VStack(spacing: 8) {
             Image(systemName: "music.note").font(.system(size: 26)).foregroundStyle(theme.accent)
             Text("Nothing\u{2019}s playing").fontWeight(.semibold)
-            Text(EclipseControl.canControlMedia ? "Music, Spotify and Eclipse show here" : "Music and Spotify show here")
+            Text("\((["Music", "Spotify"] + (EclipseControl.canControlMedia ? ["Eclipse"] : []) + (MediaPlayerControl.isOffered ? ["Media Player"] : [])).formatted(.list(type: .and))) show here")
                 .font(.system(size: 11.5)).foregroundStyle(.secondary)
             IslandButton(title: "Open \(MusicApp.chosen.name)") { model.close(); MediaController.open(MusicApp.chosen.bundleID) }.fixedSize()
         }
@@ -162,7 +163,7 @@ struct IslandMusic: View {
     private func playing(_ media: Media) -> some View {
         VStack(spacing: 10) {
             HStack(spacing: 14) {
-                IslandCover(image: player.cover(media), size: 96)
+                IslandCover(image: player.cover(media), size: 96, symbol: media.symbol)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(media.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                     Text([media.artist, media.album].compactMap { $0 }.joined(separator: " \u{2014} "))
@@ -198,13 +199,25 @@ struct IslandMusic: View {
     }
 }
 
+extension Media {
+    var symbol: String { if case .eclipse = id { "globe" } else { isVideo ? "film" : "music.note" } }
+}
+
 extension Media.Source {
-    var symbol: String { if case .eclipse = self { "globe" } else { "music.note" } }
+    /// The button that goes to it.
+    var opening: String {
+        switch self {
+        case .music, .spotify: "Open \(name)"
+        case .eclipse: "Go to Tab"
+        case .mediaPlayer: "Open Player"
+        }
+    }
     var name: String {
         switch self {
         case .music: "Music"
         case .spotify: "Spotify"
         case .eclipse: "Eclipse"
+        case .mediaPlayer: "Media Player"
         }
     }
 }

@@ -11,7 +11,7 @@ public enum Island {
         return CGRect(x: left.maxX, y: screen.maxY - left.height, width: right.minX - left.maxX, height: left.height)
     }
 
-    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, timer, system, disks, network, battery, windows, screen, controls, awake }
+    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, download, timer, system, disks, network, battery, windows, screen, controls, awake }
 
     public enum Stage: Equatable, Sendable {
         /// Just the notch.
@@ -43,6 +43,15 @@ public enum Island {
     /// The Files page's tiles, and how many rows of them fit before it scrolls.
     public static let shelfColumns = 5, shelfRows = 2, fileHeight = 84.0
     public static let sessionHeight = 44.0, sessionHeading = 16.0
+    /// The row under the GitHub page's list.
+    public static let githubButtons = 32.0
+    /// Left clear under a page. One ending in buttons has to keep it, as a list above them
+    /// would take it.
+    public static let underPage = 16.0
+    /// The Download page with a video's options, or a playlist's and the videos in it.
+    public static let downloadHeight = 212.0, downloadListHeight = 330.0
+    /// How many tiles fit in a row on a tool's own page. More than five go in rows of three.
+    public static func toolColumns(_ count: Int) -> Int { count > 5 ? 3 : max(count, 1) }
 
     /// The Claude Code page's list: all of it while it's short, then enough to show there's
     /// more to scroll to.
@@ -141,15 +150,19 @@ public enum Island {
             guard places > 0 else { return CGSize(width: notch.width + 70, height: notch.height + 36) }
             return CGSize(width: max(Double(places) * 136 + 24, notch.width + 110), height: notch.height + underCamera + dropHeight + 14)
         case .open(let page, let cards, let headings):
-            let shown = Double(min(max(cards, 0), mostCards)), below = 16.0
+            let shown = Double(min(max(cards, 0), mostCards)), below = underPage
             let inside = switch page {
             case .home: searchHeight + shown * (cardHeight + cardGap) + buttonsHeight
             case .menu: rows(cards, columns: menuColumns) * (tileHeight + cardGap) - cardGap + below
             case .music: musicHeight + below
             case .playlists: playlistsHeight + below
-            case .screen, .controls: tileHeight + below
+            case .screen, .controls: rows(cards, columns: toolColumns(cards)) * (tileHeight + cardGap) - cardGap + below
             case .shelf: cards == 0 ? 136 + below : min(rows(cards, columns: shelfColumns), Double(shelfRows)) * (fileHeight + cardGap) + 32 + below
             case .claude: cards == 0 ? 96 + below : sessionsHeight(cards, headings: headings) + below
+            case .github: (cards == 0 ? 96 : sessionsHeight(cards, headings: headings)) + cardGap + githubButtons + below
+            // `headings`: 1 for a video's options, 2 for a playlist's; else `cards` downloads.
+            case .download: (headings > 0 ? headings > 1 ? downloadListHeight : downloadHeight
+                             : (cards == 0 ? 96 : min(sessionsHeight(cards, headings: 0), 244)) + cardGap + githubButtons) + below
             case .timer: 114 + below
             case .system: 2 * 72 + cardGap + below
             case .disks: disksHeight + below
@@ -187,7 +200,7 @@ public enum Island {
         public enum Kind: Int, Sendable, CaseIterable {
             /// A session or break ran out, and what's next hasn't been chosen.
             case over
-            case focus, rest, convert, download, music, claude, awake, shelf
+            case focus, rest, convert, download, github, music, claude, awake, shelf
         }
 
         public let kind: Kind
@@ -225,7 +238,7 @@ public enum Island {
                              count: Int = 0, headings: Int = 0, activities: [Activity]) -> Stage {
         if dictating { return .dictating }
         if let dropping { return .dropping(dropping) }
-        if isOpen { return .open(page, cards: page == .home ? min(activities.count, mostCards) : count, headings: page == .claude ? headings : 0) }
+        if isOpen { return .open(page, cards: page == .home ? min(activities.count, mostCards) : count, headings: [.claude, .github, .download].contains(page) ? headings : 0) }
         if let message { return .message(message) }
         return activities.allSatisfy(\.isQuiet) && !isWaiting ? .rest : .beside
     }
@@ -268,12 +281,22 @@ public enum Island {
 
     // MARK: Full screen
 
-    /// Whether an app fills the screen, so the island should get out of its way: the menu
-    /// bar's own window is gone. Someone who always hides the menu bar has it gone on the
-    /// desktop too, so for them a window has to cover the whole screen. Frames count down
-    /// from the top, as the window list has them.
-    public static func isFullScreen(_ screen: CGRect, menuBars: [CGRect], windows: [CGRect], hidesMenuBar: Bool) -> Bool {
-        if hidesMenuBar { return windows.contains { $0.insetBy(dx: -1, dy: -1).contains(screen) } }
-        return !menuBars.contains { abs($0.minX - screen.minX) < 1 && abs($0.minY - screen.minY) < 1 && abs($0.width - screen.width) < 1 }
+    /// Whether an app fills the screen, so the island should get out of its way. Up to
+    /// macOS 26 the menu bar's own window is gone then. Since, it stays in the list, but the
+    /// Dock's, as big as its display, is gone, and the app's windows reach from the camera
+    /// down to the bottom edge. Frames count down from the top, as the window list has them.
+    /// - Parameter fullScreenBars: the bar macOS keeps ready above a full screen app.
+    /// - Parameter hidesMenuBar: always, so it's gone on the desktop too.
+    public static func isFullScreen(_ screen: CGRect, menuBars: [CGRect], fullScreenBars: [CGRect] = [], docks: [CGRect], windows: [CGRect], hidesMenuBar: Bool) -> Bool {
+        func isHere(_ bar: CGRect) -> Bool { abs(bar.minX - screen.minX) < 1 && abs(bar.minY - screen.minY) < 1 && abs(bar.width - screen.width) < 1 }
+        func covers(_ window: CGRect) -> Bool { window.insetBy(dx: -1, dy: -1).contains(screen) }
+        if hidesMenuBar ? windows.contains(where: covers) : !menuBars.contains(where: isHere) { return true }
+        guard !docks.contains(where: covers) else { return false }
+        // The Dock may be on another display, where it says nothing about this one.
+        if !docks.isEmpty, !fullScreenBars.contains(where: isHere) { return false }
+        // Two apps can share it, side by side.
+        let tall = windows.filter { screen.intersects($0) && $0.minY - screen.minY < 45 && abs($0.maxY - screen.maxY) < 2 }
+        guard let left = tall.map(\.minX).min(), let right = tall.map(\.maxX).max() else { return false }
+        return left < screen.minX + 2 && right > screen.maxX - 2
     }
 }

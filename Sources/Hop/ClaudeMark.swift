@@ -31,8 +31,17 @@ struct IslandSymbol: View {
     let size: CGFloat
     var weight = Font.Weight.regular
 
+    /// For those drawn with their own mark rather than one of Apple's symbols.
+    static func mark(_ name: String) -> NSImage? {
+        switch name {
+        case ClaudeMark.standIn: ClaudeMark.image
+        case GitHubMark.standIn: GitHubMark.image
+        default: nil
+        }
+    }
+
     var body: some View {
-        if name == ClaudeMark.standIn, let mark = ClaudeMark.image {
+        if let mark = Self.mark(name) {
             Image(nsImage: mark).renderingMode(.template).resizable().scaledToFit().frame(width: size * 1.15, height: size * 1.15)
         } else {
             Image(systemName: name).font(.system(size: size, weight: weight))

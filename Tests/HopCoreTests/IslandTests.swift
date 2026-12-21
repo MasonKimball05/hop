@@ -51,24 +51,40 @@ import Testing
     }
 
     @Test func fullScreen() {
-        let bar = CGRect(x: 0, y: 0, width: 1512, height: 33), window = CGRect(x: 0, y: 33, width: 1512, height: 949)
-        #expect(!Island.isFullScreen(screen, menuBars: [bar], windows: [window], hidesMenuBar: false))
-        #expect(Island.isFullScreen(screen, menuBars: [], windows: [window], hidesMenuBar: false))
+        let bar = CGRect(x: 0, y: 0, width: 1512, height: 33), window = CGRect(x: 0, y: 33, width: 1512, height: 949), dock = screen
+        func isFull(_ bars: [CGRect], _ docks: [CGRect], _ windows: [CGRect], ready: [CGRect] = [], hides: Bool = false) -> Bool {
+            Island.isFullScreen(screen, menuBars: bars, fullScreenBars: ready, docks: docks, windows: windows, hidesMenuBar: hides)
+        }
+        #expect(!isFull([bar], [dock], [window]))
+        #expect(isFull([], [dock], [window]))
         // Another display's menu bar doesn't count.
-        #expect(Island.isFullScreen(screen, menuBars: [bar.offsetBy(dx: 1512, dy: 0)], windows: [], hidesMenuBar: false))
+        #expect(isFull([bar.offsetBy(dx: 1512, dy: 0)], [dock], []))
         // Always hiding the menu bar isn't being full screen.
-        #expect(!Island.isFullScreen(screen, menuBars: [], windows: [window], hidesMenuBar: true))
-        #expect(Island.isFullScreen(screen, menuBars: [], windows: [screen], hidesMenuBar: true))
+        #expect(!isFull([], [dock], [window], hides: true))
+        #expect(isFull([], [dock], [screen], hides: true) && isFull([], [], [window], hides: true))
+
+        // A video in a browser on macOS 27: the menu bar is still there, and the Dock isn't.
+        #expect(isFull([bar], [], [window]) && isFull([bar], [], [window], ready: [bar]))
+        let halves = [CGRect(x: 0, y: 33, width: 750, height: 949), CGRect(x: 762, y: 33, width: 750, height: 949)]
+        #expect(isFull([bar], [], halves) && !isFull([bar], [], [halves[0]]))
+        #expect(!isFull([bar], [], []) && !isFull([bar], [], [CGRect(x: 0, y: 33, width: 1512, height: 853)]))
+        // With the Dock on another display, only the bar kept ready here tells.
+        let away = dock.offsetBy(dx: 1512, dy: 0)
+        #expect(!isFull([bar], [away], [window]) && isFull([bar], [away], [window], ready: [bar]))
+        // On its way in, the desktop's bars slide off.
+        #expect(isFull([bar.offsetBy(dx: -306, dy: 0)], [], [screen]))
     }
 
     @Test func everyPageFitsUnderTheCamera() {
-        for page in [Island.Page.home, .menu, .music, .playlists, .shelf, .claude, .timer, .system, .disks, .network, .battery, .windows, .screen, .controls, .awake] {
+        for page in [Island.Page.home, .menu, .music, .playlists, .shelf, .claude, .github, .download, .timer, .system, .disks, .network, .battery, .windows, .screen, .controls, .awake] {
             let size = Island.size(.open(page, cards: 5), notch: notch.size)
             #expect(size.height > 100 && size.height < 500)
         }
         // Only Home has cards.
         let music = Island.Activity(.music, "Song")
         #expect(Island.stage(isOpen: true, message: nil, dictating: false, page: .menu, count: 22, activities: [music]) == .open(.menu, cards: 22))
+        // A sixth tool starts a second row, and fills it.
+        #expect(Island.toolColumns(5) == 5 && Island.toolColumns(6) == 3 && Island.toolColumns(0) == 1)
         // Room for every tool, inside the window's drawing.
         #expect(Island.size(.open(.menu, cards: 28), notch: notch.size).height + 48 <= 660)
     }
