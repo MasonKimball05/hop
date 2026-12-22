@@ -44,14 +44,18 @@ public enum Updates {
         return String(start.map { text[$0...] } ?? Substring(text)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// What the release workflow puts over the short list from CHANGELOG.md.
+    static let glanceHeading = "At a Glance"
+
     /// The release's changes as plain lines for the update window: the bullets of
     /// GitHub's generated notes without "by @someone in <link>", Markdown links and
     /// bold reduced to their text, and the headings, "New Contributors" and
-    /// "Full Changelog" left out.
+    /// "Full Changelog" left out. With Hop's own short list in them, only that.
     public static func changes(from notes: String) -> [String] {
         var out: [String] = []
         var skipping = false
-        for raw in notes.split(separator: "\n", omittingEmptySubsequences: true) {
+        let glance = notes.components(separatedBy: "## \(glanceHeading)\n").dropFirst().first?.components(separatedBy: "\n#").first
+        for raw in (glance ?? notes).split(separator: "\n", omittingEmptySubsequences: true) {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#") {
                 skipping = line.localizedCaseInsensitiveContains("New Contributors")

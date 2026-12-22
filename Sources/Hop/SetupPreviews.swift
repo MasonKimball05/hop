@@ -27,8 +27,9 @@ final class SetupPreviews: NSObject {
         add("Claude Code Signed Out", to: menu) { $0.showAsk(.signIn) }
         add("Screen Recording Off", to: menu) { $0.showAsk(.screenRecording) }
         menu.addItem(.sectionHeader(title: "What\u{2019}s New"))
-        add("Newest Version", to: menu) { _ in WhatsNewWindow.show(Array(WhatsNew.entries.prefix(1))) }
-        add("Every Version", to: menu) { _ in WhatsNewWindow.show(WhatsNew.entries) }
+        add("Newest Version", to: menu) { _ in WhatsNewWindow.show(Array(WhatsNewWindow.entries.prefix(1))) }
+        add("Every Version", to: menu) { _ in WhatsNewWindow.show(WhatsNewWindow.entries) }
+        add("Details", to: menu) { _ in WhatsNewWindow.showDetails(from: "1.6.0") }
         menu.addItem(.sectionHeader(title: "Updates"))
         add("Available", to: menu) { $0.showUpdate(.available) }
         add("Installing", to: menu) { $0.showUpdate(.installing) }

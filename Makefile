@@ -40,6 +40,8 @@ app:
 	@# The icon is drawn by scripts/make-icon.swift (run it again after changing the hare).
 	mkdir -p $(APP)/Contents/Resources
 	cp Resources/Hop.icns $(APP)/Contents/Resources/Hop.icns
+	@# What the What's New windows show.
+	cp CHANGELOG.md $(APP)/Contents/Resources/CHANGELOG.md
 	codesign --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(TIMESTAMP) $(APP)
 	@codesign -dvv $(APP) 2>&1 | grep -E '^(Authority|Signature)=' | head -1
 

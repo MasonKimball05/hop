@@ -103,6 +103,53 @@ import Testing
         #expect(try news(activity(), activity(repos: [repo([run(9, "CI", "SUCCESS", start: -900, end: -800)])])).isEmpty)
     }
 
+    /// So the island's list keeps only the latest of each.
+    @Test func laterNewsIsOfTheSameThread() throws {
+        func threads(_ before: GitHubActivity, _ after: GitHubActivity) -> [String] { GitHubActivity.news(from: before, looked: now.addingTimeInterval(-120), to: after, at: now).map(\.thread) }
+        let pending = try activity([pull(1, checks: "PENDING")])
+        let failed = try threads(pending, activity([pull(1, checks: "FAILURE")])), fixed = try threads(pending, activity([pull(1, checks: "SUCCESS", head: "b")]))
+        #expect(failed.count == 1 && failed == fixed)
+        // The same workflow's next run, though not the page it's on; another's says nothing about it.
+        func ran(_ id: Int, _ name: String, _ end: String) throws -> [String] {
+            try threads(activity(repos: [repo([run(id, name, nil, start: -60)])]), activity(repos: [repo([run(id, name, end, start: -60)])]))
+        }
+        let bad = try ran(2, "CI", "FAILURE")
+        #expect(try bad.count == 1 && bad == ran(3, "CI", "SUCCESS") && bad != ran(4, "Release", "SUCCESS"))
+    }
+
+    @Test func knowsWhatEachIsAbout() throws {
+        let all = try activity([pull(7, checks: "FAILURE")], repos: [repo([run(2, "CI", "FAILURE", start: -300), run(3, "Release", "SUCCESS", start: -280)])])
+        let rows = all.groups(now: now).flatMap(\.rows)
+        // By the run's own number, from its page: `databaseId` is that of the checks around it.
+        #expect(rows.map(\.subject) == [.pull(repo: "me/app", number: 7), .workflows(repo: "me/app", names: ["CI"], failed: [2])])
+        #expect(rows.map(\.subject.name) == ["app #7", "CI on app"])
+        for odd in ["me", "me/", "me/app/x", "me/..", "me/a?b", "me/a b"] { #expect(GitHubActivity.Subject.pull(repo: odd, number: 1).repo == nil) }
+    }
+
+    @Test func findsItsOwnNotifications() throws {
+        func item(_ id: String, _ type: String, _ title: String, _ url: String?, unread: Bool = true) -> [String: Any] {
+            ["id": id, "unread": unread, "subject": ["type": type, "title": title, "url": url ?? NSNull()] as [String: Any]]
+        }
+        let api = "https://api.github.com/repos/me/app"
+        let all = try #require(GitHubActivity.Unread.list(JSONSerialization.data(withJSONObject: [
+            item("1", "PullRequest", "A", api + "/pulls/7"), item("2", "PullRequest", "B", api + "/pulls/17"), item("3", "Issue", "C", api + "/issues/7"),
+            item("4", "CheckSuite", "CI workflow run failed for main branch", nil), item("5", "CheckSuite", "CI Nightly workflow run failed for main branch", nil),
+            item("6", "Release", "1.5", api + "/releases/55"), item("7", "PullRequest", "Read", api + "/pulls/7", unread: false), item("x/y", "PullRequest", "Odd", api + "/pulls/7"),
+        ])))
+        func about(_ subject: GitHubActivity.Subject, release: String? = nil) -> [String] { all.filter { $0.isAbout(subject, release: release) }.map(\.id) }
+        #expect(about(.pull(repo: "me/app", number: 7)) == ["1"])
+        #expect(about(.workflows(repo: "me/app", names: ["CI"], failed: [])) == ["4"])
+        #expect(about(.release(repo: "me/app", tag: "v1.5")).isEmpty && about(.release(repo: "me/app", tag: "v1.5"), release: api + "/releases/55") == ["6"])
+        #expect(GitHubActivity.Unread.list(Data(#"{"message":"Bad credentials"}"#.utf8)) == nil)
+    }
+
+    @Test func onlyTheLatestFailuresGoAgain() throws {
+        func run(_ id: Int, _ workflow: Int, _ number: Int, _ end: String?, event: String = "push") -> [String: Any] { ["id": id, "workflow_id": workflow, "run_number": number, "event": event, "conclusion": end ?? NSNull()] }
+        let json = try JSONSerialization.data(withJSONObject: ["workflow_runs": [run(1, 10, 1, "failure"), run(2, 10, 2, "success"), run(3, 11, 1, "failure"), run(4, 11, 1, "timed_out", event: "pull_request"),
+                                                                                 run(5, 12, 1, nil), run(6, 13, 1, "cancelled")]])
+        #expect(GitHubActivity.failedRuns(json) == [3, 4] && GitHubActivity.failedRuns(Data("{}".utf8)) == nil)
+    }
+
     @Test func releases() throws {
         let before = try activity(repos: [repo([run(3, "Release", nil, start: -280)], release: ("v1.4.0", -90_000))])
         // Out a moment before the run that made it ends.

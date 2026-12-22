@@ -36,8 +36,41 @@ final class GitHubWatcher {
     @ObservationIgnored private let count: @Sendable () async -> Int?
     @ObservationIgnored private var counted = Date.distantPast
 
-    init(ask: @escaping @Sendable () async -> Answer = { await GitHubWatcher.askGitHub() }, count: @escaping @Sendable () async -> Int? = { await GitHubWatcher.countUnread() }) {
-        (self.ask, self.count) = (ask, count)
+    /// How something you picked to change on GitHub went.
+    @ObservationIgnored var said: (GitHubChanges.Result) -> Void = { _ in }
+    @ObservationIgnored private let changes: GitHubChanges
+    /// What's being changed, so a second click doesn't do it twice.
+    @ObservationIgnored private var changing: Set<GitHubActivity.Subject> = []
+    /// Something was started again: look often until then, as GitHub takes a moment to say so.
+    @ObservationIgnored private var closely = Date.distantPast
+
+    init(ask: @escaping @Sendable () async -> Answer = { await GitHubWatcher.askGitHub() }, count: @escaping @Sendable () async -> Int? = { await GitHubWatcher.countUnread() },
+         changes: GitHubChanges = GitHubChanges()) {
+        (self.ask, self.count, self.changes) = (ask, count, changes)
+    }
+
+    // MARK: Changing something
+
+    @discardableResult
+    func markRead(_ subject: GitHubActivity.Subject) -> Task<Void, Never>? {
+        change(subject) { [changes] in await changes.markRead(subject) } then: { $0.counted = .distantPast }
+    }
+
+    @discardableResult
+    func rerun(_ subject: GitHubActivity.Subject) -> Task<Void, Never>? {
+        change(subject) { [changes] in await changes.rerun(subject) } then: { $0.closely = .now + 120 }
+    }
+
+    private func change(_ subject: GitHubActivity.Subject, _ act: @escaping @Sendable () async -> GitHubChanges.Result, then: @escaping @MainActor (GitHubWatcher) -> Void) -> Task<Void, Never>? {
+        guard changing.insert(subject).inserted else { return nil }
+        return Task {
+            let result = await act()
+            changing.remove(subject)
+            said(result)
+            guard result.isDone else { return }
+            then(self)
+            refresh(now: true)
+        }
     }
 
     func update(_ isOn: Bool) {
@@ -62,6 +95,7 @@ final class GitHubWatcher {
     /// Often while you're waiting on something; otherwise now and then.
     var wait: Double {
         if isSignedOut { return 600 }
+        if closely > .now { return 10 }
         return activity?.going(now: .now).isEmpty == false ? 20 : 120
     }
 
@@ -133,5 +167,5 @@ final class GitHubWatcher {
         return Int(count.text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private nonisolated static let quiet = ["GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"]
+    nonisolated static let quiet = ["GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"]
 }

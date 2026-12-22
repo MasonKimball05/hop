@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let shelf = ShelfStore(folder: ConfigFile.folder)
     private let claudeCode = ClaudeWatcher()
     private let github = GitHubWatcher()
+    private let notifications = NotificationWatcher()
     private let batteryWatcher = BatteryWatcher()
     private let media = MediaController()
     /// Downloads and conversions that failed, so each is said once.
@@ -99,7 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.showWelcome()
         }
         ask.statusChanged = { [weak self] in self?.updateStatusItem() }
-        ask.repliedWhileHidden = { [weak self] isError in self?.notifyReply(isError: isError) }
+        ask.repliedWhileHidden = { [weak self] isError in
+            self?.notifyReply(isError: isError)
+            self?.notifications.add(.askClaude, isError ? "Something went wrong while watching" : "Claude has an answer", thread: "answer") { [weak self] in self?.showAsk() }
+        }
         UNUserNotificationCenter.current().delegate = self
         model.ask = { [weak self] question in self?.showAsk(question) }
         ask.pasteIntoApp = { [weak self] text in self?.pasteFromAsk(text) }
@@ -203,9 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.conversions.finished = { job in
             if case .finished(let file) = job.state { Toast.show("Made \u{201C}\(file.lastPathComponent.suffix(60))\u{201D}", action: .reveal(file)) }
         }
-        model.downloads.finished = { job in
+        model.downloads.finished = { [weak self] job in
             let file: URL? = if case .finished(let file) = job.state { file } else { nil }
             Toast.show("Downloaded \u{201C}\(job.video.title.prefix(60))\u{201D}", action: file.map { .reveal($0) })
+            self?.notifications.add(.download, "Downloaded", body: job.video.title) { file.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } }
         }
         model.showBrief = { [weak self] in self?.showBrief() }
         model.askAboutPage = { [weak self] in
@@ -240,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let resume = UserDefaults.standard.bool(forKey: WelcomeWindow.resumeKey)
         UserDefaults.standard.removeObject(forKey: WelcomeWindow.resumeKey)
         if newInstall || resume { showWelcome() }
+        WhatsNewWindow.openSettings = { [weak self] in self?.showSettings(on: $0) }
         WhatsNewWindow.showIfUpdated(isNewInstall: newInstall)
 
         // An automatic update waits until no window of Hop's is open and Claude isn't
@@ -290,11 +296,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shelf.changed = { [weak self] in self?.syncIsland() }
         island.model.received = { [weak self] in self?.receive($1, for: $0) }
         island.model.claude = claudeCode
-        claudeCode.changed = { [weak self] in self?.syncIsland() }
+        claudeCode.changed = { [weak self] in
+            guard let self else { return }
+            self.notifications.follow(self.claudeCode.sessions)
+            self.syncIsland()
+        }
         claudeCode.news = { [weak self] session in
+            let name = "\u{201C}\(session.title.prefix(50))\u{201D}"
+            self?.notifications.add(.claudeCode, session.state == .waiting ? "\(name) needs you" : "\(name) finished", body: session.folder,
+                                    about: .session(id: session.id, needsYou: session.state == .waiting, folder: session.location), thread: session.id) { ClaudeWatcher.show(session) }
             // You can see that for yourself with its app in front.
             guard let self, self.island.panel != nil, !ClaudeWatcher.isInFront(session) else { return }
-            let name = "\u{201C}\(session.title.prefix(50))\u{201D}"
             self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
                             action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
         }
@@ -305,21 +317,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         desk.chooseFolder = { [weak self] in self?.chooseVideosFolder() }
         island.model.desk = desk
         island.model.github = github
+        island.model.notifications = notifications
+        notifications.changed = { [weak self] in self?.syncIsland() }
         github.changed = { [weak self] in self?.syncIsland() }
+        github.said = { Toast.show($0.text, symbol: $0.isDone ? "checkmark.circle.fill" : "exclamationmark.triangle") }
         github.news = { [weak self] news in
+            for item in news { self?.notifications.add(.github, item.text, about: .github(item.kind, item.url, item.subject), thread: item.thread) { NSWorkspace.shared.open(item.url) } }
             guard let self, self.island.panel != nil, let first = news.first else { return }
-            let symbol = switch first.kind {
-            case .failed: "xmark.circle.fill"
-            case .asked: "eye.circle.fill"
-            case .released: "shippingbox.fill"
-            case .passed: "checkmark.circle.fill"
-            }
             // The rest are on the page.
-            Toast.show(first.text + (news.count > 1 ? ", and \(news.count - 1) more" : ""), symbol: symbol, action: .init(title: "Show", symbol: "arrow.up.forward") { [weak self] in
+            Toast.show(first.text + (news.count > 1 ? ", and \(news.count - 1) more" : ""), symbol: first.kind.symbol, action: .init(title: "Show", symbol: "arrow.up.forward") { [weak self] in
                 if news.count > 1 { _ = self?.island.toggle(.github) } else { NSWorkspace.shared.open(first.url) }
             })
         }
         batteryWatcher.isLow = { [weak self] percent in
+            self?.notifications.add(.battery, "\(percent)% battery left", thread: "low") { [weak self] in _ = self?.island.toggle(.battery) }
             Toast.show("\(percent)% battery left", symbol: "battery.25percent",
                        action: .init(title: "Show", symbol: "battery.25percent") { [weak self] in _ = self?.island.toggle(.battery) })
         }
@@ -336,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         island.model.homeTools = IslandTool.chosenHome()
         island.update()
         claudeCode.update(ClaudeWatcher.isOn && island.panel != nil)
+        notifications.update(NotificationWatcher.isOn && island.panel != nil)
         github.update(GitHubWatcher.isOn && island.panel != nil)
         syncIsland()
         media.update(MediaController.isOn && island.panel != nil)
@@ -404,7 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .awake: showActivity(.awake)
         case .download: showActivity(.download)
         case .home, .menu: showPanel()
-        case .system, .disks, .network, .battery, .windows, .screen, .controls, .music, .playlists, .shelf, .claude, .github: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
+        case .system, .disks, .network, .battery, .windows, .screen, .controls, .music, .playlists, .shelf, .claude, .github, .notifications: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
         }
     }
 
@@ -441,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let command = SystemCommand.all.first(where: { $0.name == name }) { model.run(command) }
         }
         switch tool {
-        case .timer, .music, .files, .download, .claudeCode, .github, .system, .disks, .network, .battery, .windows, .screen, .controls, .keepAwake: break
+        case .timer, .music, .files, .download, .claudeCode, .github, .notifications, .system, .disks, .network, .battery, .windows, .screen, .controls, .keepAwake: break
         case .explain: explainSelection()
         case .menus: model.showAgain(.command(LauncherModel.menuPage))
         case .askClaude: showAsk()
@@ -868,6 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: After a session or break
 
     private func offerNext(after session: FocusTimer.Session, saying text: String) {
+        notifications.add(.focus, text)
         var choices: [FocusNextPanel.Choice] = []
         if session.isResting {
             choices.append(again(after: session) ?? .init(title: "Focus \(Focus.defaultMinutes) min", symbol: "timer") { [weak self] in

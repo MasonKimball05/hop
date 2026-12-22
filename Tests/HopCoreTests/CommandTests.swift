@@ -264,6 +264,11 @@ import Testing
         ])
     }
 
+    @Test func theShortListIsAllItNeeds() {
+        let notes = "## At a Glance\n\n- One \u{2318}K\n- Two\n\n## What's Changed\n* Hop 1.7 by @me in https://github.com/me/hop/pull/1\n\n**Full Changelog**: https://x"
+        #expect(Updates.changes(from: notes) == ["One \u{2318}K", "Two"])
+    }
+
     @Test func keepsPlainText() {
         #expect(Updates.changes(from: "A fix for the launcher.\n- And another") == ["A fix for the launcher.", "And another"])
         #expect(Updates.changes(from: "").isEmpty)

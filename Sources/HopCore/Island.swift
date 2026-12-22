@@ -11,7 +11,7 @@ public enum Island {
         return CGRect(x: left.maxX, y: screen.maxY - left.height, width: right.minX - left.maxX, height: left.height)
     }
 
-    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, download, timer, system, disks, network, battery, windows, screen, controls, awake }
+    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, notifications, download, timer, system, disks, network, battery, windows, screen, controls, awake }
 
     public enum Stage: Equatable, Sendable {
         /// Just the notch.
@@ -55,6 +55,11 @@ public enum Island {
 
     /// The Claude Code page's list: all of it while it's short, then enough to show there's
     /// more to scroll to.
+    /// A notification's row: who sent it and when, its title, and a line of what it said.
+    public static let notificationHeight = 62.0
+    public static func notificationsHeight(_ count: Int) -> Double {
+        min(Double(count) * (notificationHeight + 6) - 6, 318)
+    }
     public static func sessionsHeight(_ count: Int, headings: Int) -> Double {
         min(Double(count) * (sessionHeight + 6) + Double(headings) * (sessionHeading + 6) - 6, 318)
     }
@@ -122,6 +127,15 @@ public enum Island {
         [.split, .left, .right, .symbolLeft, .symbolRight].first { $0.sides.left <= room.left && $0.sides.right <= room.right } ?? .none
     }
 
+    /// Whether what's beside the camera shows whole there, not only its symbol or nothing.
+    public static func fits(in room: Sides) -> Bool { [.split, .left, .right].contains(layout(in: room)) }
+
+    /// The room it takes when it's pulled out: enough to show whole, over the menus on the
+    /// left if it has to be. Never over the icons on the right.
+    public static func pulledOut(_ room: Sides) -> Sides {
+        fits(in: room) ? room : Sides(left: max(room.left, Layout.left.sides.left), right: room.right)
+    }
+
     /// How far the middle of the shape is from the middle of the notch.
     public static func shift(_ stage: Stage, lifted: Bool = false, room: Sides = .open) -> Double {
         let sides = closedSides(stage, lifted: lifted, room: room)
@@ -160,6 +174,7 @@ public enum Island {
             case .shelf: cards == 0 ? 136 + below : min(rows(cards, columns: shelfColumns), Double(shelfRows)) * (fileHeight + cardGap) + 32 + below
             case .claude: cards == 0 ? 96 + below : sessionsHeight(cards, headings: headings) + below
             case .github: (cards == 0 ? 96 : sessionsHeight(cards, headings: headings)) + cardGap + githubButtons + below
+            case .notifications: (cards == 0 ? 96 + below : notificationsHeight(cards) + cardGap + githubButtons + below)
             // `headings`: 1 for a video's options, 2 for a playlist's; else `cards` downloads.
             case .download: (headings > 0 ? headings > 1 ? downloadListHeight : downloadHeight
                              : (cards == 0 ? 96 : min(sessionsHeight(cards, headings: 0), 244)) + cardGap + githubButtons) + below

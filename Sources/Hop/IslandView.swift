@@ -63,6 +63,7 @@ final class IslandModel {
     var shelf: ShelfStore?
     var claude: ClaudeWatcher?
     var github: GitHubWatcher?
+    var notifications: NotificationWatcher?
     var desk: DownloadDesk?
     @ObservationIgnored var received: (Shelf.Drop, [URL]) -> Void = { _, _ in }
 
@@ -110,6 +111,7 @@ final class IslandModel {
         case .shelf: shelf?.files.count ?? 0
         case .claude: claude?.sessions.count ?? 0
         case .github: githubGroups.reduce(0) { $0 + $1.rows.count }
+        case .notifications: notifications?.items.count ?? 0
         case .download: desk?.jobs.count ?? 0
         case .screen: tools.count { $0.parent == .screen }
         case .controls: tools.count { $0.parent == .controls }
@@ -379,6 +381,9 @@ struct IslandView: View {
                     Text(page.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
                 Spacer()
+                if let notifications = model.notifications, NotificationWatcher.isOn, page != .notifications {
+                    corner(notifications.hasUnseen ? "Notifications, new ones" : "Notifications", notifications.hasUnseen ? "bell.badge" : "bell") { model.go(.notifications) }
+                }
                 corner("Tuck Away", "chevron.up") { model.tuck() }
                 corner("Settings", "gearshape") { model.close(); model.settings() }
             }
@@ -393,6 +398,7 @@ struct IslandView: View {
                 case .shelf: if let shelf = model.shelf { IslandShelf(model: model, shelf: shelf) }
                 case .claude: if let claude = model.claude { IslandClaude(model: model, claude: claude) }
                 case .github: if let github = model.github { IslandGitHub(model: model, github: github) }
+                case .notifications: if let notifications = model.notifications { IslandNotifications(model: model, watcher: notifications) }
                 case .download: if let desk = model.desk { IslandDownload(model: model, desk: desk) }
                 case .timer: IslandTimer(model: model)
                 case .system: IslandSystem(model: model)
@@ -426,7 +432,7 @@ extension Island.Page {
     /// Where Back goes.
     var back: Island.Page {
         switch self {
-        case .home, .menu: .home
+        case .home, .menu, .notifications: .home
         case .playlists: .music
         case .download: .shelf
         case .disks, .network, .battery: .system
@@ -445,6 +451,7 @@ extension Island.Page {
         case .shelf: "Files"
         case .claude: "Claude Code"
         case .github: "GitHub"
+        case .notifications: "Notifications"
         case .download: "Download"
         case .timer: "Timer"
         case .system: "System"

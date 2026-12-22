@@ -22,8 +22,14 @@ final class IslandController {
     let model = IslandModel()
     private let drags = FileDrags()
     private let menuBar = MenuBarRoom()
-    /// As last measured; `model.room` follows it.
-    private var room = Island.unseen
+    /// What's free in the menu bar, as last measured.
+    private(set) var free = Island.unseen
+    /// Swiped out over the menus of the app in front, which left it too little room.
+    private(set) var isPulledOut = false
+    /// What it may take; `model.room` follows it.
+    private var room: Island.Sides { isPulledOut ? Island.pulledOut(free) : free }
+    /// When it was last swiped out or back, as a mouse's wheel turns several times for one.
+    private var slidAt = ContinuousClock.now - .seconds(60)
     private var dragging: Task<Void, Never>?
     /// Whether the mouse button is down; a stand-in in checks.
     var isPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
@@ -71,9 +77,9 @@ final class IslandController {
         model.stage = model.wanted
         if !Self.isOn(Self.fitsKey) {
             menuBar.stop()
-            room = .open
+            free = .open
         } else {
-            if room == .open { room = Island.unseen } // just turned on, so not measured yet
+            if free == .open { free = Island.unseen } // just turned on, so not measured yet
             if mayShow { menuBar.watch(notch, on: screen) }
         }
         model.room = room
@@ -225,6 +231,7 @@ final class IslandController {
         close()
         messageEnd?.cancel()
         model.message = nil
+        isPulledOut = false
         model.isTucked = true
         restage()
     }
@@ -238,28 +245,51 @@ final class IslandController {
         return model.isOpen || model.message != nil
     }
 
-    /// Up or right closes what's open, and puts away what isn't. Left brings that back.
+    /// Up or right closes what's open, and puts away what isn't. Left brings that back, or
+    /// pulls it out whole where the menus leave it too little room.
     func swiped(_ way: Swipe.Way) {
         switch way {
         case .down: open()
         case .left:
-            guard model.isTucked, !model.isOpen else { return }
+            guard !model.isOpen, slidAt.duration(to: .now) > .milliseconds(600) else { return }
+            let wasTucked = model.isTucked
             model.isTucked = false
+            // Put away and brought back, a symbol will do; nothing at all wouldn't.
+            let pulls = model.wanted == .beside && !Island.fits(in: room) && (!wasTucked || isHidden)
+            guard wasTucked || pulls else { return }
+            if pulls { isPulledOut = true }
+            slidAt = .now
             restage()
         case .up, .right:
             if model.isOpen { return close() }
             // Easily done by accident, so not when there's nothing to put away: what came
             // up later would be missing.
-            if way == .right, model.wanted == .rest { return }
+            if way == .right, model.wanted == .rest || isHidden { return }
+            if isPulledOut, model.wanted == .beside {
+                isPulledOut = false
+                closedAt = .now
+                slidAt = .now
+                return restage()
+            }
             // A mouse's wheel turns several times for what was meant as one.
             if closedAt.duration(to: .now) > .milliseconds(600) { tuck() }
         }
     }
 
-    /// While it's put away, a swipe left counts where its side was too: the pointer is still
-    /// there after a swipe right, but the window isn't.
+    /// There's something to show beside the camera, and no room for even its symbol.
+    private var isHidden: Bool { model.wanted == .beside && Island.layout(in: room) == .none }
+
+    /// Another app's menus may leave it room, so it goes back to keeping clear of them.
+    func appChanged() {
+        guard isPulledOut else { return }
+        isPulledOut = false
+        restage()
+    }
+
+    /// While it's put away, or has no room, a swipe left counts where its side would be too:
+    /// the pointer is still there after a swipe right, but the window isn't.
     private func watchForReturn() {
-        let isNeeded = model.isTucked && !model.isOpen && panel?.isVisible == true
+        let isNeeded = (model.isTucked || isHidden) && !model.isOpen && panel?.isVisible == true
         if !isNeeded, let returning {
             NSEvent.removeMonitor(returning)
             self.returning = nil
@@ -275,7 +305,8 @@ final class IslandController {
     }
 
     func isWhereSideWas(_ pointer: CGPoint) -> Bool {
-        Island.isOn(pointer, size: Island.size(.beside, notch: notch.size, room: room), notch: notch, shift: Island.shift(.beside, room: room))
+        let room = Island.pulledOut(free)
+        return Island.isOn(pointer, size: Island.size(.beside, notch: notch.size, room: room), notch: notch, shift: Island.shift(.beside, room: room))
     }
 
     func close() {
@@ -393,6 +424,11 @@ final class IslandController {
     /// about to be.
     private func measure() { menuBar.isNeeded = Self.isOn(Self.fitsKey) && panel?.isVisible == true && (model.wanted == .beside || model.isPointed) }
 
+    func measured(_ now: Island.Sides) {
+        free = now
+        restage()
+    }
+
     private func fit(roomy: Bool) {
         panel?.place(Island.window(model.size, notch: notch, shift: model.shift, roomy: roomy), around: notch.midX)
     }
@@ -437,8 +473,7 @@ final class IslandController {
             self.dragBegan(files)
         }
         menuBar.changed = { [weak self] in
-            self?.room = $0
-            self?.restage()
+            self?.measured($0)
         }
         panel.host.pointerMoved = { [weak self] in self?.lookForPointer() }
         panel.pressed = { [weak self] in self?.pressed() ?? false }
@@ -464,7 +499,7 @@ final class IslandController {
 
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.spaceChanged() }
-        observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.spaceChanged() }
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.appChanged(); $0.spaceChanged() }
         observe(.default, NSMenu.didBeginTrackingNotification) { $0.isInMenu = true; $0.hover?.cancel() }
         observe(.default, NSMenu.didEndTrackingNotification) { $0.isInMenu = false; $0.openOrCloseForPointer() }
     }

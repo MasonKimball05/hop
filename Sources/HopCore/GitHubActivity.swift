@@ -1,7 +1,8 @@
 import Foundation
 
 /// Your pull requests, reviews, runs and releases, for the island's GitHub page: one
-/// request through `gh`, which keeps the sign-in to itself. Hop only ever reads.
+/// request through `gh`, which keeps the sign-in to itself. This only reads; `Subject` is
+/// for the two things that change something.
 public struct GitHubActivity: Equatable, Sendable {
     public struct Pull: Equatable, Identifiable, Sendable {
         public enum Standing: Sendable { case failing, conflicts, changesRequested, running, ready, waiting, draft }
@@ -147,6 +148,7 @@ public struct GitHubActivity: Equatable, Sendable {
         public let when: Date
         public let url: URL
         public let repo: String
+        public let subject: Subject
     }
 
     public struct Group: Equatable, Identifiable, Sendable {
@@ -163,11 +165,11 @@ public struct GitHubActivity: Equatable, Sendable {
 
     public func groups(now: Date) -> [Group] {
         func row(_ pull: Pull, _ mark: Row.Mark, _ words: String?) -> Row {
-            Row(id: pull.id, mark: mark, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number)", words: words, when: pull.updated, url: pull.url, repo: pull.repo)
+            Row(id: pull.id, mark: mark, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number)", words: words, when: pull.updated, url: pull.url, repo: pull.repo, subject: .pull(repo: pull.repo, number: pull.number))
         }
         func rows(_ standing: Pull.Standing, _ mark: Row.Mark, _ words: String? = nil) -> [Row] { pulls.filter { $0.standing == standing }.map { row($0, mark, words) } }
         let reviews = asked.map { pull in
-            Row(id: "review-" + pull.id, mark: .review, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number) by \(pull.author)", words: "Review", when: pull.updated, url: pull.url, repo: pull.repo)
+            Row(id: "review-" + pull.id, mark: .review, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number) by \(pull.author)", words: "Review", when: pull.updated, url: pull.url, repo: pull.repo, subject: .pull(repo: pull.repo, number: pull.number))
         }
         let runs = repos.compactMap { Self.row($0, now: now) }.enumerated()
             .sorted { (Self.rank($0.element.mark), $0.offset) < (Self.rank($1.element.mark), $1.offset) }.map(\.element)
@@ -187,7 +189,8 @@ public struct GitHubActivity: Equatable, Sendable {
         guard let last = runs.max(by: { $0.updated < $1.updated }) else { return nil }
         let failed = runs.filter { $0.outcome == .failing }, going = runs.filter { $0.outcome == .running }
         let (mark, words, about): (Row.Mark, String?, [Run]) = if !failed.isEmpty { (.failed, "Failed", failed) } else if !going.isEmpty { (.running, "Running", going) } else { (.passed, nil, runs) }
-        return Row(id: "runs-" + repo.name, mark: mark, title: short(repo.name), detail: names(about), words: words, when: last.updated, url: (about.last ?? last).url, repo: repo.name)
+        return Row(id: "runs-" + repo.name, mark: mark, title: short(repo.name), detail: names(about), words: words, when: last.updated, url: (about.last ?? last).url, repo: repo.name,
+                   subject: .workflows(repo: repo.name, names: about.map(\.workflow), failed: failed.compactMap(\.number)))
     }
 
     /// "CI and Release"; "3 workflows" when that would go on.
@@ -221,6 +224,13 @@ public struct GitHubActivity: Equatable, Sendable {
         public let kind: Kind
         public let text: String
         public let url: URL
+        /// What it's about: news of the same thing later on takes its place.
+        public let thread: String
+        public let subject: Subject
+
+        init(kind: Kind, text: String, url: URL, thread: String? = nil, subject: Subject) {
+            (self.kind, self.text, self.url, self.thread, self.subject) = (kind, text, url, thread ?? url.absoluteString, subject)
+        }
     }
 
     /// Looked at longer ago than this, it's too late to say what happened since.
@@ -234,16 +244,17 @@ public struct GitHubActivity: Equatable, Sendable {
         let since = looked.addingTimeInterval(-60)
         var out: [News] = []
         for pull in now.pulls {
+            let subject = Subject.pull(repo: pull.repo, number: pull.number)
             guard let was = before.pulls.first(where: { $0.id == pull.id }), was.checks == .running || was.head != pull.head else { continue }
-            if pull.checks == .failing { out.append(News(kind: .failed, text: "Checks failed on \(quoted(pull.title))", url: pull.url)) }
-            if pull.checks == .passing { out.append(News(kind: .passed, text: "Checks passed on \(quoted(pull.title))", url: pull.url)) }
+            if pull.checks == .failing { out.append(News(kind: .failed, text: "Checks failed on \(quoted(pull.title))", url: pull.url, subject: subject)) }
+            if pull.checks == .passing { out.append(News(kind: .passed, text: "Checks passed on \(quoted(pull.title))", url: pull.url, subject: subject)) }
         }
         for repo in now.repos {
             let was = before.repos.first { $0.name == repo.name }, name = short(repo.name)
             if let release = repo.release, release.tag != was?.release?.tag, release.published > since {
                 let version = release.tag.first == "v" ? String(release.tag.dropFirst()) : release.tag
                 let isVersion = version.first?.isNumber == true && version.contains(".")
-                out.append(News(kind: .released, text: isVersion ? "\(name) \(version) is out" : "\(name) has a new release", url: release.url))
+                out.append(News(kind: .released, text: isVersion ? "\(name) \(version) is out" : "\(name) has a new release", url: release.url, subject: .release(repo: repo.name, tag: release.tag)))
             }
             let mine = repo.runs.filter(\.isMine)
             /// Ended since the last look.
@@ -254,7 +265,8 @@ public struct GitHubActivity: Equatable, Sendable {
             }
             let failed = ended.filter { $0.outcome == .failing }
             if let first = failed.first {
-                out.append(News(kind: .failed, text: "\(names(failed)) failed on \(name)", url: first.url))
+                out.append(News(kind: .failed, text: "\(names(failed)) failed on \(name)", url: first.url, thread: "\(repo.name) \(names(failed))",
+                                subject: .workflows(repo: repo.name, names: failed.map(\.workflow), failed: failed.compactMap(\.number))))
                 continue
             }
             // Once they're all done, rather than one at a time.
@@ -262,11 +274,13 @@ public struct GitHubActivity: Equatable, Sendable {
             let together = mine.filter { $0.updated > start }
             // Told already: one failed, or what they were for is out.
             guard let last = together.last, !together.contains(where: { $0.outcome == .failing }), repo.release.map({ $0.published > start }) != true else { continue }
-            out.append(News(kind: .passed, text: "\(names(together.filter { $0.outcome == .passing })) passed on \(name)", url: last.url))
+            let fine = together.filter { $0.outcome == .passing }, passed = names(fine)
+            out.append(News(kind: .passed, text: "\(passed) passed on \(name)", url: last.url, thread: "\(repo.name) \(passed)",
+                            subject: .workflows(repo: repo.name, names: fine.map(\.workflow), failed: [])))
         }
         // There can be more than are asked for, so an old one can turn up here too.
         for pull in now.asked where pull.updated > since && !before.asked.contains(where: { $0.id == pull.id }) {
-            out.append(News(kind: .asked, text: "\(quoted(pull.title)) needs your review", url: pull.url))
+            out.append(News(kind: .asked, text: "\(quoted(pull.title)) needs your review", url: pull.url, subject: .pull(repo: pull.repo, number: pull.number)))
         }
         return out.enumerated().sorted { ($0.element.kind.rawValue, $0.offset) < ($1.element.kind.rawValue, $1.offset) }.map(\.element)
     }

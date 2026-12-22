@@ -89,8 +89,9 @@ or has finished. Click one to go straight to it.
 
 With `gh` signed in, the GitHub page shows your pull requests grouped by what they need,
 plus the reviews you've been asked for. While checks run, it says so beside the camera,
-and a message tells you when they pass or fail. It only reads, so it can't merge or
-comment.
+and a message tells you when they pass or fail. Right-click a row to re-run
+its failed checks or mark it as read. Those are the only things Hop changes on GitHub: it
+can't merge or comment.
 
 ![GitHub pull requests grouped into Needs you, Checks running and Ready to merge](docs/walkthrough/island-github.jpg)
 
