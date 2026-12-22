@@ -5,6 +5,11 @@ import HopCore
 /// its output as it comes.
 @MainActor
 enum ToolRunner {
+    /// After the tool quits, how long what it printed last has to come through. Its output
+    /// usually ends with it, but not always: something else can hold the pipe open, and
+    /// waiting for the end then left a finished download looking stuck.
+    nonisolated static let drain: Duration = .milliseconds(500)
+
     /// `line` gets each line it prints as it comes, and `ended` its exit status,
     /// everything it printed (unless `line` took it) and its errors.
     static func run(_ name: String, _ arguments: [String], in folders: [String], line: (@MainActor @Sendable (String) -> Void)? = nil,
@@ -18,31 +23,56 @@ enum ToolRunner {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = out
         process.standardError = err
-        try process.run()
 
         // Both read as they fill, since a full pipe would stop it.
-        let reading = out.fileHandleForReading, readingErrors = err.fileHandleForReading
-        Task.detached {
-            async let errors = Self.readAll(readingErrors)
-            var output = Data()
-            if let line {
-                do {
-                    for try await text in reading.bytes.lines { await line(text) }
-                } catch {}
-            } else {
-                output = await Self.readAll(reading)
+        let (events, tell) = AsyncStream<Event>.makeStream()
+        let reading = [out.fileHandleForReading, err.fileHandleForReading]
+        for (handle, isOutput) in zip(reading, [true, false]) {
+            handle.readabilityHandler = { handle in
+                let data = handle.availableData
+                if data.isEmpty { handle.readabilityHandler = nil }
+                tell.yield(data.isEmpty ? .ended : isOutput ? .output(data) : .errors(data))
             }
-            let problems = await errors
-            process.waitUntilExit()
-            await ended(process.terminationStatus, output, String(decoding: problems, as: UTF8.self))
+        }
+        process.terminationHandler = { tell.yield(.exited($0.terminationStatus)) }
+        do { try process.run() } catch {
+            for handle in reading { handle.readabilityHandler = nil }
+            throw error
+        }
+
+        Task.detached {
+            var output = Data(), problems = Data(), partial = Data(), open = 2, status: Int32?
+            var late: Task<Void, Never>?
+            loop: for await event in events {
+                switch event {
+                case .output(let data):
+                    guard let line else { output.append(data); break }
+                    partial.append(data)
+                    while let end = partial.firstIndex(of: UInt8(ascii: "\n")) {
+                        let text = String(decoding: partial[partial.startIndex..<end], as: UTF8.self)
+                        partial.removeSubrange(partial.startIndex...end)
+                        await line(text.hasSuffix("\r") ? String(text.dropLast()) : text)
+                    }
+                case .errors(let data): problems.append(data)
+                case .ended: open -= 1
+                case .exited(let code):
+                    status = code
+                    late = Task { try? await Task.sleep(for: drain); tell.yield(.late) }
+                case .late: open = 0
+                }
+                if status != nil, open <= 0 { break loop }
+            }
+            late?.cancel()
+            tell.finish()
+            for handle in reading { handle.readabilityHandler = nil }
+            if let line, !partial.isEmpty { await line(String(decoding: partial, as: UTF8.self)) }
+            await ended(status ?? -1, output, String(decoding: problems, as: UTF8.self))
         }
         return process
     }
 
-    private nonisolated static func readAll(_ handle: FileHandle) async -> Data {
-        await withCheckedContinuation { done in
-            DispatchQueue.global().async { done.resume(returning: handle.readDataToEndOfFile()) }
-        }
+    private enum Event: Sendable {
+        case output(Data), errors(Data), ended, exited(Int32), late
     }
 
     /// Stops it and any tool it started, which would otherwise carry on.

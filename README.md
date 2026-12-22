@@ -100,7 +100,9 @@ unexpectedly, it offers to report that the next time it opens.
   only the side of the menu bar that's free. (Seeing other apps' icons needs Accessibility;
   without it, only a symbol shows, on the left. Settings can turn this off.) The arrow
   beside its gear, or swiping up or right on it, tucks it into the notch until you swipe left,
-  open it or start something in Hop. With a page open, swiping up or right closes the page.
+  open it or start something in Hop. Where an app's menus leave it too little room, swiping left
+  pulls it out over them until you swipe right or switch apps. With a page open, swiping up or
+  right closes the page.
   - **Music**: what's playing in Music, Spotify and (with a version that offers it) Eclipse's
     tabs, with its cover and buttons. macOS asks once for each app, when you first press one.
     Shuffle and repeat are there too, and a star for your favorites in Music.
@@ -120,8 +122,22 @@ unexpectedly, it offers to report that the next time it opens.
     Click one to open it; right-click for its link, or its folder if it's on this Mac. While your
     checks run it says so beside the camera, and a message tells you when they pass or fail, a
     release is out, or someone wants your review. Hop asks GitHub through `gh` every two minutes,
-    every 20 seconds while something runs, and only reads: it never sees your sign-in and can't
-    merge or comment. Settings ▸ Island turns it off.
+    every 20 seconds while something runs, and never sees your sign-in. Right-click a row to re-run
+    its failed checks (GitHub Actions only) or mark GitHub's notifications about it as read;
+    those are the only two things Hop changes there, and it can't merge or comment. Settings ▸ Island turns it off.
+  - **Notifications** (the bell at the top of the open island): the last two days of them, newest first. Other apps' are noticed as
+    their banners come up (with Accessibility; ones that arrive silently, as in a Focus, aren't
+    seen), and Hop's own are kept as it sends them: Claude Code sessions that finish or need you,
+    Ask Claude's answers, GitHub, downloads, focus sessions and low battery. Click one to go to
+    it; point at one for a cross that removes it and a menu (or right-click) to copy it, clear
+    all from its sender, open that app's notification settings, or stop keeping any from it.
+    GitHub's can copy the link, re-run failed checks, be marked as read on GitHub or open the
+    repo's folder, and Claude Code's the session's folder,
+    and each can leave out just one kind, such as passed checks or finished sessions. News of the
+    same pull request or session replaces the last, and "needs you" goes once you've answered.
+    None of this changes macOS's own Notification Center. What they say
+    is kept only in memory, never written down or logged; Settings ▸ Island lists what you've
+    left out, and turns it all off.
   - **Network**: how fast things are moving and which apps are doing it, this Mac's address,
     and a speed test (macOS's own, against Apple's servers, only when you press it).
   - **Battery**: how long is left, how much power the Mac is using and for what, and its health.
@@ -316,6 +332,13 @@ git tag v1.3.0 && git push origin v1.3.0
 ```
 
 `make dist` builds the same zip locally.
+
+What changed in each version is written once, in [CHANGELOG.md](CHANGELOG.md): a short list,
+then a section for each feature with what's new, changed and fixed. The short list is what
+Hop's What's New window shows after an update, and the release workflow puts it in the GitHub
+release, where the window that offers the update reads it. The sections are behind **See
+Details**. The top of the file says how to write one; a test fails if the version in
+`Resources/Info.plist` has none.
 
 ### Signed releases
 

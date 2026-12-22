@@ -7,7 +7,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
     case timer, music
     case files, convert, download
     case system, disks, network, battery
-    case askClaude, claudeCode, github, dictate
+    case askClaude, claudeCode, github, notifications, dictate
     case screen, copyText, askArea, explain, menus, pickColor, windows
     case clipboard, snippets
     case controls, keepAwake, darkMode, microphone, sleepDisplays, lock
@@ -23,9 +23,12 @@ enum IslandTool: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Opened from the bell at the top of every page, so it isn't a tile on All Tools.
+    var isInCorner: Bool { self == .notifications }
+
     /// What's on All Tools, of `tools`: not what's inside another, or a page that would be empty.
     static func top(_ tools: [IslandTool]) -> [IslandTool] {
-        tools.filter { tool in tool.parent == nil && (![.screen, .controls].contains(tool) || tools.contains { $0.parent == tool }) }
+        tools.filter { tool in tool.parent == nil && !tool.isInCorner && (![.screen, .controls].contains(tool) || tools.contains { $0.parent == tool }) }
     }
 
     static let home: [IslandTool] = [.timer, .askClaude, .dictate, .system]
@@ -41,6 +44,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .files: "Files"
         case .claudeCode: "Claude Code"
         case .github: "GitHub"
+        case .notifications: "Notifications"
         case .disks: "Disks"
         case .network: "Network"
         case .battery: "Battery"
@@ -74,6 +78,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .files: "tray.full"
         case .claudeCode: ClaudeMark.standIn
         case .github: GitHubMark.standIn
+        case .notifications: "bell"
         case .disks: "internaldrive"
         case .network: "network"
         case .battery: "battery.75percent"
@@ -109,6 +114,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .files: .shelf
         case .claudeCode: .claude
         case .github: .github
+        case .notifications: .notifications
         case .download: .download
         case .disks: .disks
         case .network: .network
@@ -164,6 +170,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         switch self {
         case .battery: BatteryStats.isThere
         case .github: GitHubWatcher.isThere
+        case .notifications: NotificationWatcher.isOn
         default: true
         }
     }

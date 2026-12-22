@@ -124,6 +124,14 @@ jobs:
           Ask Claude needs [Claude Code](https://claude.com/claude-code) installed and signed in.
           NOTES
           fi
+          # This version's short list, which Hop's update window shows: what's under its
+          # heading in CHANGELOG.md, up to the next one.
+          glance=$(awk -v heading="## $VERSION" '$0 == heading { on = 1; next } /^##/ { on = 0 } on' CHANGELOG.md)
+          if [ -n "$glance" ]; then
+            printf '\n## At a Glance\n%s\n\n' "$glance" >> notes.md
+          else
+            echo "::warning::CHANGELOG.md has nothing for $VERSION, so the release has only GitHub's own notes."
+          fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
             --title "Hop $VERSION" --notes-file notes.md --generate-notes --verify-tag
 

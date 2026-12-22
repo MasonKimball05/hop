@@ -150,9 +150,47 @@ import Testing
         #expect(WhatsNew.entries(after: "1.0.0", upTo: "0.9.0", in: sample).isEmpty)   // going back
     }
 
-    @Test func whatsNewIsNewestFirstAndHasTheCurrentVersion() {
-        let versions = WhatsNew.entries.map(\.version)
-        #expect(versions == versions.sorted { Updates.isNewer($0, than: $1) })
+    @Test func whatsNewIsNewestFirstAndHasTheCurrentVersion() throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let entries = WhatsNew.entries(in: try String(contentsOf: root.appending(path: "CHANGELOG.md"), encoding: .utf8))
+        let versions = entries.map(\.version)
+        #expect(versions == versions.sorted { Updates.isNewer($0, than: $1) } && Set(versions).count == versions.count && versions.last == "0.8.0")
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: root.appending(path: "Resources/Info.plist")), format: nil) as? [String: Any]
+        #expect(versions.first == info?["CFBundleShortVersionString"] as? String)
+        #expect(entries.allSatisfy { !$0.items.isEmpty && $0.sections.allSatisfy { !$0.notes.isEmpty } })
+        // At a glance, so it has to be.
+        #expect(entries[0].items.count <= 8 && entries[0].items.allSatisfy { $0.count <= 110 } && !entries[0].sections.isEmpty)
+    }
+
+    @Test func readsTheChangelog() throws {
+        let text = """
+        # What's new
+        <!-- How it's written
+        ## 9.9.9
+        - Not this -->
+        ## 1.1.0
+
+        - Short, but on
+          two lines
+        - Another
+
+        ### Island
+        What it's about,
+        in a sentence.
+
+        - Fixed: One: with a colon
+        - New: Two
+        - Three
+
+        ## 1.0.0
+        * Only this
+        """
+        let entries = WhatsNew.entries(in: text), first = try #require(entries.first)
+        #expect(entries.map(\.version) == ["1.1.0", "1.0.0"] && entries[1].items == ["Only this"] && entries[1].sections.isEmpty)
+        #expect(first.items == ["Short, but on two lines", "Another"] && first.sections.map(\.name) == ["Island"])
+        #expect(first.sections[0].about == "What it's about, in a sentence.")
+        #expect(first.sections[0].groups.map(\.kind) == [.new, .fixed] && first.sections[0].groups.map(\.notes) == [["Two", "Three"], ["One: with a colon"]])
+        #expect(WhatsNew.entries(in: "").isEmpty)
     }
 
     @Test func spotlightShortcut() {

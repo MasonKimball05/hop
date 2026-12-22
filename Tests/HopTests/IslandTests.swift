@@ -112,6 +112,7 @@ import Testing
 
     @Test func aSwipeRightPutsItAwayAndLeftBringsItBack() {
         let island = IslandController(), model = island.model
+        island.measured(.open)
         // With nothing there, there's nothing to put away.
         island.swiped(.right)
         #expect(!model.isTucked)
@@ -130,6 +131,48 @@ import Testing
         #expect(model.isOpen)
         island.swiped(.right)
         #expect(!model.isOpen && model.wanted == .beside)
+    }
+
+    @Test func aSwipeLeftPullsItOutOverAnAppsMenus() async throws {
+        let island = IslandController(), model = island.model
+        // A wheel's extra turns are ignored for a moment.
+        func settle() async throws { try await Task.sleep(for: .milliseconds(650)) }
+        island.measured(.init(left: 30, right: 10))
+        island.swiped(.left)
+        #expect(!island.isPulledOut) // nothing going on, so nothing to pull out
+        island.set([Island.Activity(.music, "Song")])
+        // No room, so nothing shows, and a swipe right has nothing to put away.
+        island.swiped(.right)
+        #expect(!model.isTucked)
+        island.swiped(.left)
+        #expect(island.isPulledOut && !model.isOpen && !model.isTucked)
+        // Right puts it back, once for all of a wheel's turns.
+        island.swiped(.right)
+        island.swiped(.right)
+        #expect(!island.isPulledOut && !model.isTucked)
+        try await settle()
+        // Tucked away where there was room, it still comes back where there's none.
+        island.tuck()
+        island.swiped(.left)
+        #expect(island.isPulledOut && !model.isTucked)
+        island.appChanged()
+        #expect(!island.isPulledOut)
+        try await settle()
+        // With room for its symbol, that's what comes back first, then the rest.
+        island.measured(.init(left: 40, right: 0))
+        island.tuck()
+        island.swiped(.left)
+        #expect(!model.isTucked && !island.isPulledOut)
+        try await settle()
+        island.swiped(.left)
+        #expect(island.isPulledOut)
+    }
+
+    @Test func pulledOutItKeepsOffTheIcons() {
+        #expect(Island.layout(in: Island.pulledOut(.init(left: 30, right: 10))) == .left)
+        #expect(Island.layout(in: Island.pulledOut(.init(left: 0, right: 70))) == .split)
+        let roomy = Island.Sides(left: 0, right: 120)
+        #expect(Island.pulledOut(roomy) == roomy && Island.fits(in: roomy))
     }
 
     /// Through the window, as they come from a trackpad.

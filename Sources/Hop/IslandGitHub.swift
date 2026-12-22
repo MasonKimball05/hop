@@ -87,6 +87,7 @@ struct IslandGitHub: View {
         .contextMenu {
             Button("Open on GitHub") { open(row.url) }
             Button("Copy Link") { copy(row.url.absoluteString, said: "Link copied") }
+            GitHubChangeButtons(model: model, github: github, subject: row.subject, hasFailed: row.mark == .failed)
             if let folder = github.folders[row.repo.lowercased()] {
                 Divider()
                 Button("Show in Finder") { model.close(); NSWorkspace.shared.activateFileViewerSelecting([folder]) }
@@ -120,5 +121,19 @@ struct IslandGitHub: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         Toast.show(said, symbol: "doc.on.doc")
+    }
+}
+
+/// In the menus of what's from GitHub: the two things that change something there.
+struct GitHubChangeButtons: View {
+    let model: IslandModel
+    let github: GitHubWatcher
+    let subject: GitHubActivity.Subject
+    let hasFailed: Bool
+
+    var body: some View {
+        Divider()
+        if hasFailed { Button("Re-run Failed Checks") { model.close(); github.rerun(subject) } }
+        Button("Mark as Read on GitHub") { model.close(); github.markRead(subject) }
     }
 }

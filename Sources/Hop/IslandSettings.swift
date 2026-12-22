@@ -28,9 +28,11 @@ struct IslandSettings: View {
     @AppStorage(ClaudeWatcher.onKey) private var claude = true
     @AppStorage(GitHubWatcher.onKey) private var github = true
     @AppStorage(GitHubWatcher.newsKey) private var githubNews = true
+    @AppStorage(NotificationWatcher.onKey) private var notifications = true
     @AppStorage(ClaudeWatcher.newsKey) private var claudeNews = true
     @State private var isAllowed = AXIsProcessTrusted()
     @State private var quiet: Set<String> = []
+    @State private var notKept: [NotificationRule] = []
     @State private var home = IslandTool.home
     @State private var tools = IslandTool.allCases
     @State private var hidden: Set<IslandTool> = []
@@ -96,7 +98,7 @@ struct IslandSettings: View {
                         Section("GitHub") {
                             Toggle(isOn: $github) {
                                 Text("Show your pull requests and runs")
-                                Text("Through the gh command and its sign-in, every couple of minutes, and more often while checks run. Hop only reads; it never sees your password or token.")
+                                Text("Through the gh command and its sign-in, every couple of minutes, and more often while checks run. It changes something there only when you pick Re-run Failed Checks or Mark as Read. Hop never sees your password or token.")
                             }
                             if github {
                                 Toggle(isOn: $githubNews) {
@@ -104,6 +106,27 @@ struct IslandSettings: View {
                                     Text("Checks count when they\u{2019}re for your own pull requests and pushes.")
                                 }
                             }
+                        }
+                    }
+                    Section("Notifications") {
+                        Toggle(isOn: $notifications) {
+                            Text("Keep recent notifications")
+                            Text(isAllowed ? "Other apps\u{2019} as their banners come up, and Hop\u{2019}s own, for two days. What they say is kept only while Hop is open, and never written to disk."
+                                 : "Hop\u{2019}s own. To keep other apps\u{2019} as their banners come up, allow Hop under Accessibility. Kept only while Hop is open.")
+                        }
+                        if notifications {
+                            ForEach(notKept) { rule in
+                                LabeledContent {
+                                    Button("Keep Again") {
+                                        NotificationWatcher.keepAgain(rule)
+                                        notKept = NotificationWatcher.notKept()
+                                    }
+                                } label: {
+                                    Text(rule.fullName)
+                                    Text("Not kept in the island")
+                                }
+                            }
+                            note(notKept.isEmpty ? "To leave some out, right-click one in the island and choose Don\u{2019}t Keep." : "These still show when they come up. They\u{2019}re only left out of the island\u{2019}s list.")
                         }
                     }
                     homeRow
@@ -117,7 +140,12 @@ struct IslandSettings: View {
         .formStyle(.grouped)
         .onAppear(perform: load)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isAllowed = AXIsProcessTrusted() }
-        .onChange(of: [isOn, hides, fits, media, opensForFiles, claude, github, lowBattery]) { changed() }
+        // Chosen on the island, which can be open at the same time.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
+            let now = NotificationWatcher.notKept()
+            if now != notKept { notKept = now }
+        }
+        .onChange(of: [isOn, hides, fits, media, opensForFiles, claude, github, notifications, lowBattery]) { changed() }
     }
 
     private var opening: some View {
@@ -146,7 +174,7 @@ struct IslandSettings: View {
             }
             Toggle(isOn: $fits) {
                 Text("Make room for the menu bar")
-                Text("The island moves to one side, or shrinks to a symbol, so it doesn\u{2019}t cover menus and icons. Off, it always spreads to both sides.")
+                Text("The island moves to one side, or shrinks to a symbol, so it doesn\u{2019}t cover menus and icons. Swipe left on it to pull it out over an app\u{2019}s menus anyway. Off, it always spreads to both sides.")
             }
             if fits, !isAllowed {
                 LabeledContent {
@@ -222,7 +250,7 @@ struct IslandSettings: View {
 
     private var allTools: some View {
         Section {
-            ForEach(tools.filter { $0.parent == nil }) { tool in
+            ForEach(tools.filter { $0.parent == nil && !$0.isInCorner }) { tool in
                 let inside = tools.filter { $0.parent == tool }
                 toolRow(tool, inside)
                 if opened.contains(tool) {
@@ -262,7 +290,7 @@ struct IslandSettings: View {
             Toggle("Show \(tool.title)", isOn: Binding(get: { isShown(tool) }, set: { show(tool, $0, inside) }))
                 .labelsHidden()
                 // An empty page would have nothing to say.
-                .disabled(isShown(tool) && tools.filter { $0.parent == nil && isShown($0) }.count == 1)
+                .disabled(isShown(tool) && tools.filter { $0.parent == nil && !$0.isInCorner && isShown($0) }.count == 1)
         }
     }
 
@@ -340,6 +368,7 @@ struct IslandSettings: View {
     }
 
     private func load() {
+        notKept = NotificationWatcher.notKept()
         quiet = Set(UserDefaults.standard.stringArray(forKey: Island.Activity.Kind.quietKey) ?? [])
         home = IslandTool.chosenHome()
         tools = IslandTool.chosen(withHidden: true)

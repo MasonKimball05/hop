@@ -72,7 +72,7 @@ import Testing
         let previews = SetupPreviews(settings: SettingsModel())
         let menu = try #require(previews.menuItem().submenu)
         let items = menu.items.filter { !$0.isSectionHeader }
-        #expect(items.count == SetupState.examples.count + 11)
+        #expect(items.count == SetupState.examples.count + 12)
         #expect(items.allSatisfy { $0.target === previews && $0.action != nil })
         #expect(Updates.parse(Data(SetupPreviews.release.utf8))?.version == "9.9.9")
     }
