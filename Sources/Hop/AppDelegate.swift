@@ -1059,42 +1059,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let button = statusItem?.button else { return }
         // Filled for something to look at: orange for a coding error, blue for Eclipse news.
         let news = !eclipseWatcher.updates.isEmpty
-        let hare = NSImage(systemSymbolName: spottedError == nil && !news ? "hare" : "hare.fill", accessibilityDescription: "Hop")!
-        let mark: StatusMark? = ask.hasUnseenReply ? .dot : ask.isWatching ? .ring : nil
-        button.image = mark.map { Self.marked(hare, $0) } ?? hare
+        let mark: MenuBarHare.Mark? = ask.hasUnseenReply ? .dot : ask.isWatching ? .ring : nil
         // Hop Dev's hare is purple, to tell it from Hop at a glance.
-        button.contentTintColor = spottedError != nil ? .systemOrange : news ? .systemBlue : Build.isDev ? .systemPurple : nil
+        button.image = MenuBarHare.image(isFilled: spottedError != nil || news, mark: mark,
+                                         color: spottedError != nil ? .systemOrange : news ? .systemBlue : Build.isDev ? .systemPurple : nil)
         answerItem.isHidden = !ask.hasUnseenReply
         watchItem.state = ask.isWatching ? .on : .off
-    }
-
-    private enum StatusMark { case ring, dot }
-
-    /// `image` with a small mark at its top right, cut out of the hare so it reads
-    /// clearly. A template image, so it follows the menu bar's light or dark look.
-    private static func marked(_ image: NSImage, _ mark: StatusMark) -> NSImage {
-        let diameter: CGFloat = 6
-        let size = NSSize(width: image.size.width + 2, height: max(image.size.height, 15))
-        let marked = NSImage(size: size, flipped: false) { rect in
-            image.draw(in: NSRect(x: 0, y: (rect.height - image.size.height) / 2,
-                                  width: image.size.width, height: image.size.height))
-            let spot = NSRect(x: rect.maxX - diameter, y: rect.maxY - diameter, width: diameter, height: diameter)
-            NSGraphicsContext.current?.compositingOperation = .clear
-            NSBezierPath(ovalIn: spot.insetBy(dx: -1.5, dy: -1.5)).fill()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            NSColor.black.set()
-            switch mark {
-            case .dot:
-                NSBezierPath(ovalIn: spot).fill()
-            case .ring:
-                let ring = NSBezierPath(ovalIn: spot.insetBy(dx: 0.75, dy: 0.75))
-                ring.lineWidth = 1.5
-                ring.stroke()
-            }
-            return true
-        }
-        marked.isTemplate = true
-        return marked
     }
 
     @objc private func showAnswerFromMenu() { showAsk() }
@@ -1127,8 +1097,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "hare", accessibilityDescription: "Hop")
-        if Build.isDev { statusItem.button?.contentTintColor = .systemPurple }
+        statusItem.button?.image = MenuBarHare.image(color: Build.isDev ? .systemPurple : nil)
         let menu = NSMenu()
         if Build.isDev {
             menu.addItem(withTitle: Build.description, action: nil, keyEquivalent: "").isEnabled = false
