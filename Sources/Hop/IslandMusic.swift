@@ -23,18 +23,30 @@ struct IslandCover: View {
     }
 }
 
-/// Previous, play or pause, and next.
+/// Previous, play or pause, and next; big, also ten seconds back or forward in a video.
 struct IslandPlayerButtons: View {
     let player: MediaController
     let media: Media
     var isBig = false
 
     var body: some View {
-        HStack(spacing: isBig ? 14 : 2) {
+        let jumps = isBig && media.canJump
+        HStack(spacing: jumps ? 6 : isBig ? 14 : 2) {
             button("Previous", "backward.fill", .previous)
+            if jumps { jump("Back 10 Seconds", "gobackward.10", -Media.jump) }
             button(media.isPlaying ? "Pause" : "Play", media.isPlaying ? "pause.fill" : "play.fill", .toggle)
+            if jumps { jump("Forward 10 Seconds", "goforward.10", Media.jump) }
             button("Next", "forward.fill", .next)
         }
+    }
+
+    private func jump(_ name: String, _ symbol: String, _ seconds: Double) -> some View {
+        Button { if let place = media.jumped(by: seconds, at: .now) { player.send(.seek, to: media, seconds: place) } } label: {
+            Image(systemName: symbol).font(.system(size: 18)).frame(width: 42, height: 38).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
     }
 
     private func button(_ name: String, _ symbol: String, _ control: Media.Control) -> some View {
@@ -167,7 +179,8 @@ struct IslandMusic: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(media.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                     Text([media.artist, media.album].compactMap { $0 }.joined(separator: " \u{2014} "))
-                        .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(media.chapters.isEmpty ? 2 : 1)
+                    if !media.chapters.isEmpty { chapters(media) }
                 }
                 Spacer(minLength: 0)
                 if let isFavorite = player.modes(media).isFavorite {
@@ -181,21 +194,114 @@ struct IslandMusic: View {
             // Play is in the middle of the island, whether or not the two at the ends are there.
             ZStack {
                 IslandPlayerButtons(player: player, media: media, isBig: true)
-                HStack {
+                HStack(spacing: 2) {
                     let modes = player.modes(media)
                     if let shuffles = modes.shuffles {
                         IslandModeButton(name: "Shuffle", symbol: "shuffle", isOn: shuffles, edge: .leading) { player.change(.shuffle(!shuffles), for: media) }
                     }
+                    if media.extras.contains(.like) {
+                        let isLiked = media.isLiked ?? false
+                        IslandModeButton(name: isLiked ? "Remove Like" : "Like", symbol: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup", isOn: isLiked, edge: .leading) {
+                            player.set(.like, to: isLiked ? "off" : "on", for: media)
+                        }
+                    }
+                    if media.extras.contains(.captions) {
+                        let isOn = media.hasCaptions ?? false
+                        IslandModeButton(name: isOn ? "Turn Off Captions" : "Captions", symbol: isOn ? "captions.bubble.fill" : "captions.bubble", isOn: isOn, edge: .leading) {
+                            player.set(.captions, to: isOn ? "off" : "on", for: media)
+                        }
+                    }
                     Spacer()
+                    if media.extras.contains(.speed) { speed(media) }
                     if let repeats = modes.repeats {
                         IslandModeButton(name: repeats == .one ? "Repeat One" : "Repeat", symbol: repeats == .one ? "repeat.1" : "repeat", isOn: repeats != .off, edge: .trailing) {
                             player.change(.repeats(PlayModes.next(after: repeats, in: media.id)), for: media)
                         }
                     }
+                    more(media)
                 }
             }
             .frame(height: 38)
         }
+    }
+
+    /// The one it's in; a click lists them all.
+    private func chapters(_ media: Media) -> some View {
+        let now = media.chapter(at: .now)
+        return Menu {
+            ForEach(Array(media.chapters.enumerated()), id: \.offset) { _, chapter in
+                Toggle("\(Media.clock(chapter.start))  \(chapter.title)", isOn: Binding(get: { chapter == now }, set: { _ in player.send(.seek, to: media, seconds: chapter.start) }))
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(now?.title ?? "Chapters").lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(theme.accent).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .help("Chapters").accessibilityLabel("Chapters").accessibilityValue(now?.title ?? "")
+    }
+
+    private func more(_ media: Media) -> some View {
+        Menu {
+            if let link = media.link {
+                Button("Download This Video\u{2026}") {
+                    model.go(.download)
+                    model.desk?.look(at: link)
+                }
+                if media.link(at: .now) != nil { Button("Copy Link at This Time") { media.link(at: .now).map { copy($0) } } }
+                Button("Copy Link") { copy(link) }
+                Divider()
+            }
+            if media.extras.contains(.mini) {
+                let isMini = media.isMini ?? false
+                Button(isMini ? "Close Mini Player" : "Open in Mini Player") { player.set(.mini, to: isMini ? "off" : "on", for: media) }
+                Divider()
+            }
+            Menu("Pause Later") {
+                if media.duration != nil, media.position != nil { Button("When This Ends") { player.pauseLater(.ending(media.id, title: media.title)) } }
+                ForEach([15, 30, 60], id: \.self) { minutes in
+                    Button("In \(minutes) Minutes") { player.pauseLater(.at(.now + Double(minutes) * 60)) }
+                }
+            }
+            if let when = pauses { Button("Don\u{2019}t Pause \(when)") { player.pauseLater(nil) } }
+        } label: {
+            Image(systemName: pauses == nil ? "ellipsis" : "moon.zzz.fill").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(pauses == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.accent))
+                .frame(width: 30, height: 34, alignment: .trailing).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help(pauses.map { "Pauses \($0)" } ?? "More").accessibilityLabel("More").accessibilityValue(pauses.map { "Pauses \($0)" } ?? "")
+    }
+
+    private var pauses: String? {
+        switch player.pausing {
+        case .at(let date): "at \(date.formatted(date: .omitted, time: .shortened))"
+        case .ending: "when this ends"
+        case nil: nil
+        }
+    }
+
+    private func copy(_ link: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link.absoluteString, forType: .string)
+        model.close()
+        Toast.show("Link copied", symbol: "link")
+    }
+
+    private func speed(_ media: Media) -> some View {
+        Menu {
+            ForEach(Media.speeds.reversed(), id: \.self) { speed in
+                Toggle(speed == 1 ? "Normal" : "\(speed.formatted())\u{00D7}", isOn: Binding(get: { media.speed == speed }, set: { _ in player.set(.speed, to: speed.description, for: media) }))
+            }
+        } label: {
+            Text("\(media.speed.formatted())\u{00D7}").font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(media.speed == 1 ? AnyShapeStyle(.secondary) : AnyShapeStyle(theme.accent))
+                .frame(width: 52, height: 34, alignment: .trailing).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Speed").accessibilityLabel("Speed").accessibilityValue("\(media.speed.formatted())\u{00D7}")
     }
 }
 

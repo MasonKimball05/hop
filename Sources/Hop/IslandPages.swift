@@ -10,7 +10,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
     case askClaude, claudeCode, github, notifications, dictate
     case screen, copyText, askArea, explain, menus, pickColor, windows
     case clipboard, snippets
-    case controls, keepAwake, darkMode, microphone, sleepDisplays, lock
+    case controls, displays, keepAwake, darkMode, microphone, sleepDisplays, lock
 
     /// The tool whose page this is on, for those that aren't on All Tools themselves.
     var parent: IslandTool? {
@@ -18,7 +18,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .convert, .download: .files
         case .disks, .network, .battery: .system
         case .copyText, .askArea, .explain, .menus, .pickColor, .windows: .screen
-        case .keepAwake, .darkMode, .microphone, .sleepDisplays, .lock: .controls
+        case .displays, .keepAwake, .darkMode, .microphone, .sleepDisplays, .lock: .controls
         default: nil
         }
     }
@@ -49,6 +49,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .network: "Network"
         case .battery: "Battery"
         case .windows: "Move Window"
+        case .displays: "Displays"
         case .keepAwake: "Keep Awake"
         case .explain: "Explain Text"
         case .menus: "Search Menus"
@@ -83,6 +84,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .network: "network"
         case .battery: "battery.75percent"
         case .windows: "rectangle.split.2x2"
+        case .displays: "sun.max"
         case .keepAwake: "mug"
         case .explain: "text.magnifyingglass"
         case .menus: "filemenu.and.selection"
@@ -120,6 +122,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .network: .network
         case .battery: .battery
         case .windows: .windows
+        case .displays: .displays
         case .keepAwake: .awake
         default: nil
         }

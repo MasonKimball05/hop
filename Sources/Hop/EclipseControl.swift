@@ -164,7 +164,7 @@ enum EclipseControl {
             guard let list = reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)), list.numberOfItems > 0 else { return [] }
             return (1...list.numberOfItems).compactMap { list.atIndex($0) }.compactMap { tab in
                 var said: [String: String] = [:]
-                for code in ["ID  ", "Ettl", "Eart", "Ealb", "Eimg", "Esta", "Epos", "Edur", "Erat", "Ecan"] { said[code] = tab.forKeyword(fourCharCode(code))?.stringValue }
+                for code in ["ID  ", "Ettl", "Eart", "Ealb", "Eimg", "Esta", "Epos", "Edur", "Erat", "Ecan", "Ecap", "Elik", "Emin", "Echp", "pURL"] { said[code] = tab.forKeyword(fourCharCode(code))?.stringValue }
                 return Media(eclipse: said)
             }
         }.value
@@ -172,8 +172,14 @@ enum EclipseControl {
 
     /// False when it couldn't, having said why.
     static func control(_ control: Media.Control, tab: String, seconds: Double) async -> Bool {
+        await tellMedia(Eclipse.command(control), tab, control == .seek ? String(seconds) : nil)
+    }
+
+    static func set(_ extra: Media.Extra, to value: String, tab: String) async -> Bool { await tellMedia(Eclipse.command(extra), tab, value) }
+
+    private static func tellMedia(_ command: String, _ tab: String, _ value: String?) async -> Bool {
         guard isRunning else { return false }
-        switch await send(Eclipse.command(control), tab, position: control == .seek ? String(seconds) : nil, timeout: 5) {
+        switch await send(command, tab, position: value, timeout: 5) {
         case .done: return true
         case .notAllowed: explainPermission(); return false
         // Play while its window is closed, say: in its own words.

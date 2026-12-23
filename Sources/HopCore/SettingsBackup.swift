@@ -51,6 +51,7 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
         "welcomeShown", "welcomeResume", "diagnostics.lastLaunch", "whatsNew.seenVersion", "settings.tab",
         "eclipseOpenedItems", "eclipseSeenChanges",
         "extensions.enabled", "claudePath", "integrationsHidden",
+        "island.githubDismissed", "displays.levels",
     ]
     static let excludedPrefixes = ["NS", "Apple", "com.apple.", "WebKit", "MSApp"]
 

@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let ask = AskModel()
     private var askPanel: AskPanel!
     private var hotKeys: [ShortcutAction: HotKey] = [:]
+    private let displays = DisplayControl()
     /// Shortcuts given to results (⌘K ▸ Set Shortcut…), by result key.
     private var resultHotKeys: [String: HotKey] = [:]
     private var keyMonitor: Any?
@@ -221,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.showAsk()
             self?.ask.startQuiz(.page(url: nil, title: nil))
         }
-        focus.onTick = { [weak self] session, remaining in self?.showFocus(session, remaining); self?.syncIsland() }
+        focus.onTick = { [weak self] session, remaining in self?.showFocus(session, remaining); self?.syncIsland(); self?.displays.focusing(session?.isResting == false) }
         eclipseWatcher.onChange = { [weak self] updates in self?.showEclipseUpdates(updates) }
         eclipseWatcher.start()
         focus.resume()
@@ -316,6 +317,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         desk.changed = { [weak self] in self?.syncIsland() }
         desk.chooseFolder = { [weak self] in self?.chooseVideosFolder() }
         island.model.desk = desk
+        displays.toggleDark = { [weak self] in self?.use(.darkMode) }
+        displays.changed = { [weak self] in self?.syncIsland() }
+        island.model.displays = displays
         island.model.github = github
         island.model.notifications = notifications
         notifications.changed = { [weak self] in self?.syncIsland() }
@@ -416,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .awake: showActivity(.awake)
         case .download: showActivity(.download)
         case .home, .menu: showPanel()
-        case .system, .disks, .network, .battery, .windows, .screen, .controls, .music, .playlists, .shelf, .claude, .github, .notifications: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
+        case .system, .disks, .network, .battery, .windows, .screen, .controls, .displays, .music, .playlists, .shelf, .claude, .github, .githubItem, .notifications: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
         }
     }
 
@@ -453,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let command = SystemCommand.all.first(where: { $0.name == name }) { model.run(command) }
         }
         switch tool {
-        case .timer, .music, .files, .download, .claudeCode, .github, .notifications, .system, .disks, .network, .battery, .windows, .screen, .controls, .keepAwake: break
+        case .timer, .music, .files, .download, .claudeCode, .github, .notifications, .system, .disks, .network, .battery, .windows, .screen, .controls, .displays, .keepAwake: break
         case .explain: explainSelection()
         case .menus: model.showAgain(.command(LauncherModel.menuPage))
         case .askClaude: showAsk()
@@ -569,6 +573,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                       dictation.press()
                                   },
                                   release: { [weak self] in self?.dictation.release() })
+            case .videoBack: HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id) { [weak self] in self?.media.jump(-Media.jump) }
+            case .displaysDay, .displaysEvening, .displaysNight, .displaysFocus:
+                HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id) { [weak self] in
+                    let name: DisplayLevels.Name = switch action { case .displaysDay: .day; case .displaysEvening: .evening; case .displaysNight: .night; default: .focus }
+                    self?.displays.use(name, said: true)
+                }
+            case .videoForward: HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id) { [weak self] in self?.media.jump(Media.jump) }
             }
             if let hotKey { hotKeys[action] = hotKey } else { taken.insert(action) }
         }

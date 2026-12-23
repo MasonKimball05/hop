@@ -1,7 +1,8 @@
 import Foundation
 import HopCore
 
-/// The two things Hop can change on GitHub, through `gh`, each only when you pick it.
+/// The two things Hop can change on GitHub, through `gh`, each only when you pick it; and
+/// a closer look at one thing there, which only reads.
 struct GitHubChanges: Sendable {
     /// What `gh` printed for these arguments, and how it ended; checks say for themselves.
     var gh: @Sendable ([String]) async -> (status: Int32, text: String) = { arguments in
@@ -60,5 +61,30 @@ struct GitHubChanges: Sendable {
         for run in runs where await gh(["api", "--method", "POST", "repos/\(repo)/actions/runs/\(run)/rerun-failed-jobs"]).status == 0 { started += 1 }
         if started == 0 { return Result(text: "GitHub wouldn\u{2019}t re-run \(subject.name). It may be running already, or too old") }
         return Result(text: started < runs.count ? "Re-running \(started) of \(runs.count) failed runs on \(subject.name)" : "Re-running what failed: \(subject.name)", isDone: true)
+    }
+
+    /// A pull request's checks, or the jobs in a repo's `runs`. Nil when it can't be told.
+    func detail(_ subject: GitHubActivity.Subject, runs: [Int]) async -> GitHubDetail? {
+        guard let repo = subject.repo else { return nil }
+        switch subject {
+        case .release: return nil
+        case .pull(_, let number):
+            let parts = repo.split(separator: "/")
+            let answer = await gh(["api", "graphql", "-f", "query=\(GitHubDetail.query)", "-f", "owner=\(parts[0])", "-f", "name=\(parts[1])", "-F", "number=\(number)"])
+            return GitHubDetail(pull: Data(answer.text.utf8))
+        case .workflows:
+            // Each takes two questions, and past a few it's better seen on GitHub.
+            let found = await withTaskGroup(of: (Int, Data, Data).self) { group in
+                for (place, run) in runs.prefix(4).enumerated() {
+                    group.addTask {
+                        async let about = gh(["api", "repos/\(repo)/actions/runs/\(run)"])
+                        async let jobs = gh(["api", "repos/\(repo)/actions/runs/\(run)/jobs?per_page=50"])
+                        return await (place, Data(about.text.utf8), Data(jobs.text.utf8))
+                    }
+                }
+                return await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }
+            }
+            return GitHubDetail(runs: found.map { ($0.1, $0.2) })
+        }
     }
 }

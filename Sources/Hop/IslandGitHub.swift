@@ -1,11 +1,10 @@
 import HopCore
 import SwiftUI
 
-/// Your pull requests and runs on GitHub; click one to open it there.
+/// Your pull requests and runs on GitHub; click one for more about it.
 struct IslandGitHub: View {
     let model: IslandModel
     let github: GitHubWatcher
-    @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(spacing: Island.cardGap) {
@@ -33,18 +32,20 @@ struct IslandGitHub: View {
         }
     }
 
-    private var groups: [GitHubActivity.Group] { github.activity?.groups(now: .now) ?? [] }
+    private var groups: [GitHubActivity.Group] { github.groups }
 
     private var nothing: some View {
         let (title, detail) = if !GitHubWatcher.isOn { ("GitHub is off here", "Turn it on in Settings, under Island.") }
             else if github.isSignedOut { ("Not signed in to GitHub", "Hop uses the gh command\u{2019}s sign-in. Run this in a terminal:") }
             else if github.hasFailed { ("Couldn\u{2019}t reach GitHub", "Check that you\u{2019}re online.") }
             else if github.activity == nil { ("Asking GitHub\u{2026}", "Your pull requests and runs show here.") }
+            else if github.dismissedCount > 0 { ("All dismissed", "They come back when something changes.") }
             else { ("Nothing open", "Your pull requests and this week\u{2019}s runs show here.") }
         return VStack(spacing: 6) {
             IslandSymbol(name: GitHubMark.standIn, size: 22).foregroundStyle(.secondary)
             Text(title).font(.system(size: 14, weight: .semibold))
             Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+            if github.dismissedCount > 0 { bringBack }
         }
         .frame(maxWidth: .infinity).frame(height: 96)
     }
@@ -59,53 +60,18 @@ struct IslandGitHub: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
                             .frame(height: Island.sessionHeading)
                             .accessibilityAddTraits(.isHeader)
-                        ForEach(group.rows) { row($0, now: now.date) }
+                        ForEach(group.rows) { Row(row: $0, now: now.date, model: model, github: github, open: { open($0) }, copy: { copy($0, said: $1) }) }
                     }
+                    if github.dismissedCount > 0 { bringBack.frame(height: Island.sessionHeading) }
                 }
             }
         }
-        .frame(height: Island.sessionsHeight(groups.reduce(0) { $0 + $1.rows.count }, headings: groups.count))
+        .frame(height: Island.sessionsHeight(groups.reduce(0) { $0 + $1.rows.count }, headings: groups.count + (github.dismissedCount > 0 ? 1 : 0)))
     }
 
-    private func row(_ row: GitHubActivity.Row, now: Date) -> some View {
-        Button { open(row.url) } label: {
-            HStack(spacing: 11) {
-                mark(row.mark).font(.system(size: 14, weight: .semibold)).frame(width: 20)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.title).fontWeight(.semibold).lineLimit(1)
-                    Text(row.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Text(row.words ?? GitHubActivity.ago(row.when, now: now)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
-            }
-            .padding(.horizontal, 12)
-            .frame(height: Island.sessionHeight)
-            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Open on GitHub") { open(row.url) }
-            Button("Copy Link") { copy(row.url.absoluteString, said: "Link copied") }
-            GitHubChangeButtons(model: model, github: github, subject: row.subject, hasFailed: row.mark == .failed)
-            if let folder = github.folders[row.repo.lowercased()] {
-                Divider()
-                Button("Show in Finder") { model.close(); NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-                Button("Open in Terminal") { model.close(); LauncherModel.openTerminal(at: folder) }
-            }
-        }
-    }
-
-    @ViewBuilder private func mark(_ mark: GitHubActivity.Row.Mark) -> some View {
-        switch mark {
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-        case .attention: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(theme.accent)
-        case .review: Image(systemName: "eye.circle.fill").foregroundStyle(theme.accent)
-        case .running: Image(systemName: "ellipsis").symbolEffect(.variableColor.iterative).foregroundStyle(theme.accent)
-        case .ready: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .waiting: Image(systemName: "clock").foregroundStyle(.secondary)
-        case .passed: Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
-        }
+    private var bringBack: some View {
+        Button("\(github.dismissedCount) dismissed. Show Again") { github.showDismissed() }
+            .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)
     }
 
     private func count(_ number: Int?, _ one: String, _ many: String) -> String {
@@ -121,6 +87,64 @@ struct IslandGitHub: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         Toast.show(said, symbol: "doc.on.doc")
+    }
+}
+
+/// A click opens its page; with the pointer on it there's a cross that puts it away.
+private struct Row: View {
+    let row: GitHubActivity.Row
+    let now: Date
+    let model: IslandModel
+    let github: GitHubWatcher
+    let open: (URL) -> Void
+    let copy: (String, String) -> Void
+    @State private var isPointed = false
+
+    var body: some View {
+        Button {
+            github.choose(row)
+            model.go(.githubItem)
+        } label: {
+            HStack(spacing: 11) {
+                GitHubRowMark(mark: row.mark).font(.system(size: 14, weight: .semibold)).frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).fontWeight(.semibold).lineLimit(1)
+                    Text(row.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(row.words ?? GitHubActivity.ago(row.when, now: now)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
+                    .opacity(isPointed ? 0 : 1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: Island.sessionHeight)
+            .background(.white.opacity(isPointed ? 0.13 : 0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Over the row's button rather than in it, which would take its click.
+        .overlay(alignment: .trailing) {
+            Button { github.dismiss(row) } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss").accessibilityLabel("Dismiss")
+            .padding(.trailing, 6)
+            .opacity(isPointed ? 1 : 0)
+            .allowsHitTesting(isPointed)
+        }
+        .onHover { isPointed = $0 }
+        .contextMenu {
+            Button("Open on GitHub") { open(row.url) }
+            Button("Copy Link") { copy(row.url.absoluteString, "Link copied") }
+            Button("Dismiss") { github.dismiss(row) }
+            GitHubChangeButtons(model: model, github: github, subject: row.subject, hasFailed: row.mark == .failed)
+            if let folder = github.folders[row.repo.lowercased()] {
+                Divider()
+                Button("Show in Finder") { model.close(); NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                Button("Open in Terminal") { model.close(); LauncherModel.openTerminal(at: folder) }
+            }
+        }
     }
 }
 

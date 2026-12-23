@@ -35,6 +35,12 @@ final class MediaController {
     @ObservationIgnored private var stale: Task<Void, Never>?
     @ObservationIgnored private var paused = PausedMedia()
     @ObservationIgnored private var keeping: Task<Void, Never>?
+    /// One at a time: of two quick jumps, the second has to come last.
+    @ObservationIgnored private var seeking: Task<Void, Never>?
+
+    /// When what's playing is to stop, if you've said.
+    private(set) var pausing: PauseLater?
+    @ObservationIgnored private var pauser: Task<Void, Never>?
 
     /// What the island shows.
     var shown: Media? { Media.shown(all, chosen: chosen) }
@@ -69,6 +75,7 @@ final class MediaController {
             covers = [:]
             modes = [:]
             blocked = []
+            pauseLater(nil)
             changed()
         }
     }
@@ -300,7 +307,9 @@ final class MediaController {
             if control == .toggle { all[index].isPlaying.toggle() }
             changed()
         }
-        Task {
+        let before = control == .seek ? seeking : nil
+        let task = Task {
+            await before?.value
             if case .eclipse(let tab) = media.id {
                 if await !EclipseControl.control(control, tab: tab, seconds: seconds) { refused(media) }
                 return
@@ -323,6 +332,59 @@ final class MediaController {
                 refused(media)
             } catch { refused(media) }
         }
+        if control == .seek { seeking = task }
+    }
+
+    /// By shortcut, from any app: the video the island shows, or else the first there is.
+    func jump(_ seconds: Double) {
+        guard let media = shown.flatMap({ $0.canJump ? $0 : nil }) ?? all.first(where: \.canJump), let place = media.jumped(by: seconds, at: .now) else {
+            return Toast.show("No video to move through", symbol: "film")
+        }
+        send(.seek, to: media, seconds: place)
+    }
+
+    // MARK: Pausing later
+
+    func pauseLater(_ when: PauseLater?) {
+        pauser?.cancel()
+        pausing = when
+        guard let when else { return }
+        pauser = Task {
+            var looked = false
+            while !Task.isCancelled {
+                switch when.step(all, now: .now) {
+                case .callOff: return pausing = nil
+                case .wait(let seconds):
+                    looked = false
+                    try? await Task.sleep(for: .seconds(seconds))
+                    // It may have been moved along, or be on to another.
+                    if case .ending = when, !Task.isCancelled { look() }
+                case .pause:
+                    // It can only be told to play or pause, so be sure which it's doing.
+                    if case .at = when, !looked {
+                        looked = true
+                        look()
+                        try? await Task.sleep(for: .seconds(1.5))
+                        continue
+                    }
+                    for media in all where media.isPlaying && media.can.contains(.toggle) {
+                        if case .ending(let id, _) = when, media.id != id { continue }
+                        send(.toggle, to: media)
+                    }
+                    return pausing = nil
+                }
+            }
+        }
+    }
+
+    /// Speed, captions or a like, for the page in one of Eclipse's tabs.
+    func set(_ extra: Media.Extra, to value: String, for media: Media) {
+        guard case .eclipse(let tab) = media.id, media.extras.contains(extra) else { return }
+        if let index = all.firstIndex(where: { $0.id == media.id }) {
+            all[index].apply(extra, value, now: .now)
+            changed()
+        }
+        Task { if await !EclipseControl.set(extra, to: value, tab: tab) { refused(media) } }
     }
 
     func change(_ change: PlayModes.Change, for media: Media) {

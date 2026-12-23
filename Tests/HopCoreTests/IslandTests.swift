@@ -76,7 +76,7 @@ import Testing
     }
 
     @Test func everyPageFitsUnderTheCamera() {
-        for page in [Island.Page.home, .menu, .music, .playlists, .shelf, .claude, .github, .download, .timer, .system, .disks, .network, .battery, .windows, .screen, .controls, .awake] {
+        for page in [Island.Page.home, .menu, .music, .playlists, .shelf, .claude, .github, .githubItem, .download, .timer, .system, .disks, .network, .battery, .windows, .screen, .controls, .displays, .awake] {
             let size = Island.size(.open(page, cards: 5), notch: notch.size)
             #expect(size.height > 100 && size.height < 500)
         }

@@ -45,8 +45,66 @@ final class GitHubWatcher {
     @ObservationIgnored private var closely = Date.distantPast
 
     init(ask: @escaping @Sendable () async -> Answer = { await GitHubWatcher.askGitHub() }, count: @escaping @Sendable () async -> Int? = { await GitHubWatcher.countUnread() },
-         changes: GitHubChanges = GitHubChanges()) {
-        (self.ask, self.count, self.changes) = (ask, count, changes)
+         changes: GitHubChanges = GitHubChanges(), defaults: UserDefaults = .standard) {
+        (self.ask, self.count, self.changes, self.defaults) = (ask, count, changes, defaults)
+        dismissed = defaults.dictionary(forKey: Self.dismissedKey) as? [String: String] ?? [:]
+    }
+
+    // MARK: Putting rows away
+
+    nonisolated static let dismissedKey = "island.githubDismissed"
+    @ObservationIgnored private let defaults: UserDefaults
+    /// How each stood then, by its id: it's back once that's different.
+    private var dismissed: [String: String] = [:]
+
+    var groups: [GitHubActivity.Group] { activity?.groups(now: .now, dismissed: dismissed) ?? [] }
+    private var everything: [GitHubActivity.Row] { activity?.groups(now: .now).flatMap(\.rows) ?? [] }
+    var dismissedCount: Int { everything.count { dismissed[$0.id] == $0.stamp } }
+
+    /// Only here: nothing changes on GitHub.
+    func dismiss(_ row: GitHubActivity.Row) {
+        // Those that aren't there any more are forgotten, so it doesn't grow for good.
+        let there = Set(everything.map(\.id))
+        dismissed = dismissed.filter { there.contains($0.key) }
+        dismissed[row.id] = row.stamp
+        keepDismissed()
+    }
+
+    func showDismissed() {
+        dismissed = [:]
+        keepDismissed()
+    }
+
+    private func keepDismissed() {
+        defaults.set(dismissed, forKey: Self.dismissedKey)
+        changed()
+    }
+
+    // MARK: One of them
+
+    private var picked: GitHubActivity.Row?
+    /// The row whose page is open, as it stands now; as it was, once it's gone from the list.
+    var chosen: GitHubActivity.Row? { picked.map { picked in everything.first { $0.id == picked.id } ?? picked } }
+    private(set) var detail: GitHubDetail?
+    private(set) var hasNoDetail = false
+
+    func choose(_ row: GitHubActivity.Row) {
+        if row.id != picked?.id { (detail, hasNoDetail) = (nil, false) }
+        picked = row
+    }
+
+    /// Keeps up with its checks while its page is open.
+    func follow(_ row: GitHubActivity.Row) async {
+        while !Task.isCancelled {
+            let runs = if case .workflows(let repo, _, _) = row.subject { activity?.runs(in: repo, now: .now) ?? [] } else { [Int]() }
+            let found = await changes.detail(row.subject, runs: runs)
+            guard !Task.isCancelled, picked?.id == row.id else { return }
+            // What it last knew is still worth showing.
+            if let found { detail = found }
+            hasNoDetail = found == nil && detail == nil
+            changed()
+            try? await Task.sleep(for: .seconds(detail?.isRunning == true || closely > .now ? 10 : 60))
+        }
     }
 
     // MARK: Changing something
@@ -79,6 +137,7 @@ final class GitHubWatcher {
         watching?.cancel()
         watching = nil
         (activity, unread, isSignedOut, hasFailed, counted) = (nil, nil, false, false, .distantPast)
+        (picked, detail, hasNoDetail) = (nil, nil, false)
         changed()
     }
 
