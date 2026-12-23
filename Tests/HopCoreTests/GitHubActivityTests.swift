@@ -126,6 +126,46 @@ import Testing
         for odd in ["me", "me/", "me/app/x", "me/..", "me/a?b", "me/a b"] { #expect(GitHubActivity.Subject.pull(repo: odd, number: 1).repo == nil) }
     }
 
+    @Test func dismissedUntilSomethingChanges() throws {
+        func all(_ checks: String = "SUCCESS", merge: String = "CLEAN", mergeable: String = "MERGEABLE", updated: Double = -600, end: String? = nil) throws -> GitHubActivity {
+            try activity([pull(1, checks: checks, merge: merge, mergeable: mergeable, updated: updated), pull(2)], repos: [repo([run(2, "CI", end, start: -300)])])
+        }
+        let first = try all(), rows = first.groups(now: now).flatMap(\.rows)
+        let dismissed = Dictionary(uniqueKeysWithValues: rows.filter { $0.id != "PR2" }.map { ($0.id, $0.stamp) })
+        func left(_ activity: GitHubActivity) -> [String] { activity.groups(now: now, dismissed: dismissed).flatMap(\.rows).map(\.id).sorted() }
+        #expect(rows.count == 3 && left(first) == ["PR2"])
+        // GitHub not knowing yet whether it can be merged is no change.
+        #expect(try left(all(merge: "UNKNOWN", mergeable: "UNKNOWN")) == ["PR2"])
+        #expect(try left(all("FAILURE")) == ["PR1", "PR2"] && left(all(merge: "DIRTY", mergeable: "CONFLICTING")) == ["PR1", "PR2"] && left(all(updated: -5)) == ["PR1", "PR2"])
+        #expect(try left(all(end: "SUCCESS")) == ["PR2", "runs-me/app"])
+        #expect(first.runs(in: "me/app", now: now) == [2] && first.runs(in: "me/other", now: now).isEmpty)
+    }
+
+    @Test func aPullRequestsChecks() throws {
+        let json = #"""
+        {"data":{"repository":{"pullRequest":{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","mergeable":"CONFLICTING","additions":340,"deletions":20,"changedFiles":12,"baseRefName":"main","headRefName":"seasons",
+        "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/x","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:02:30Z","checkSuite":{"workflowRun":{"workflow":{"name":"CI"}}}},
+        {"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"SKIPPED","detailsUrl":null,"startedAt":null,"completedAt":null,"checkSuite":{"workflowRun":null}},
+        {"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"javascript:x","startedAt":"2026-12-21T10:00:00Z","completedAt":null,"checkSuite":null},
+        {"__typename":"StatusContext","context":"deploy","state":"FAILURE","targetUrl":"https://example.com"}]}}}}]}}}}}
+        """#
+        let detail = try #require(GitHubDetail(pull: Data(json.utf8)))
+        #expect(detail.facts == ["seasons into main", "12 files, +340 \u{2212}20", "Approved", "Conflicts with main"])
+        #expect(detail.checks.map(\.name) == ["deploy", "lint", "test", "docs"] && detail.isRunning)
+        #expect(detail.checks.map(\.detail) == [nil, "Running", "CI \u{00B7} 2 min", nil] && detail.checks[1].url == nil)
+        #expect(GitHubDetail(pull: Data(#"{"data":{"repository":null}}"#.utf8)) == nil)
+    }
+
+    @Test func aReposJobs() throws {
+        let run = Data(#"{"name":"CI","head_branch":"main","display_title":"Add seasons","actor":{"login":"pat"}}"#.utf8)
+        let jobs = Data(#"{"jobs":[{"id":1,"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-21T10:00:00Z","completed_at":"2026-12-21T10:00:40Z","html_url":"https://github.com/x"},{"id":2,"name":"test","status":"completed","conclusion":"failure","steps":[{"name":"Set up","status":"completed","conclusion":"success"},{"name":"Run tests","status":"completed","conclusion":"failure"}]},{"id":3,"name":"sign","status":"queued","conclusion":null,"steps":[]}]}"#.utf8)
+        let one = try #require(GitHubDetail(runs: [(run, jobs)])), two = try #require(GitHubDetail(runs: [(run, jobs), (Data(), Data())]))
+        #expect(one.facts == ["main", "Add seasons", "by pat"] && one.checks.map(\.name) == ["test", "sign", "build"])
+        #expect(one.checks.map(\.detail) == ["Failed at Run tests", "Waiting to start", "40 s"] && two.checks[0].detail == "CI \u{00B7} Failed at Run tests")
+        #expect(GitHubDetail(runs: []) == nil && GitHubDetail(runs: [(Data(), Data())]) == nil)
+    }
+
     @Test func findsItsOwnNotifications() throws {
         func item(_ id: String, _ type: String, _ title: String, _ url: String?, unread: Bool = true) -> [String: Any] {
             ["id": id, "unread": unread, "subject": ["type": type, "title": title, "url": url ?? NSNull()] as [String: Any]]

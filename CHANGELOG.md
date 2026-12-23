@@ -20,6 +20,34 @@ Settings button. Bullets can wrap onto more lines, and have **bold** and `code` 
 A version needs only the short list; the sections are for See Details.
 -->
 
+## 1.8.0
+
+- Click something on the island’s GitHub page to see each of its checks, with a button to open it
+- Dismiss what you’re done with there; it comes back when something changes
+- Displays, in Controls: brightness for your Mac, monitors and keyboard, with levels to save
+- More for videos on the Music page: jump 10 seconds, download it, or copy a link to this moment
+- Pause Later stops your music or video when it ends, or in up to an hour
+
+### GitHub
+
+- New: Clicking a pull request or a repo’s runs opens a page about it: its branch, its size and what a review said, and each check, with the step that failed. Click a check to go to it, or Open on GitHub for the whole thing
+- New: Dismiss takes a row off the list: point at it for a cross, or use its menu or its page. It’s back once something changes, like a new commit or run, and Show Again at the end of the list brings them all back. Nothing changes on GitHub
+
+### Displays
+
+- New: Displays, in Controls, has a slider for the built-in display and one for the keyboard light, which keep up with the brightness keys
+- New: External monitors get one too, if they take their brightness from a Mac. One that can’t says so. With a second display, All Displays moves them together and keeps their differences
+- New: Volume for monitors that offer it, and contrast in a monitor’s right-click menu
+- New: Switches for Night Shift, True Tone and Dark Mode
+- New: Save your levels as Day, Evening, Night or Focus and go back to them with a click, or with keys you choose in Settings ▸ Shortcuts. Right-click one to use it in focus sessions; your levels come back after
+
+### Music and Video
+
+- New: Buttons that go 10 seconds back or forward, for videos in Eclipse and Media Player. Settings ▸ Shortcuts can give them keys that work in any app
+- New: The … menu downloads the video in an Eclipse tab, or copies its link, on YouTube at the time you’re at
+- New: Pause Later, in the same menu: when this ends, or in 15, 30 or 60 minutes. A moon shows while it’s set
+- New: Like, captions, speed, chapters and the mini player for YouTube, with a version of Eclipse that offers them
+
 ## 1.7.0
 
 - Notifications in the island, behind the bell: other apps’ and Hop’s own, from the last two days

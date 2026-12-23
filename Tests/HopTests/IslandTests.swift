@@ -298,7 +298,7 @@ import Testing
     @Test func suggestedShortcutsDontClash() {
         let suggested = IslandTool.suggested
         #expect(Set(suggested.values).count == suggested.count)
-        #expect(Set(suggested.values).isDisjoint(with: ShortcutAction.allCases.map(\.defaultShortcut)))
+        #expect(Set(suggested.values).isDisjoint(with: ShortcutAction.allCases.compactMap(\.defaultShortcut)))
         #expect(Set(suggested.keys).isSubset(of: IslandTool.keys))
         for key in IslandTool.keys { #expect(IslandTool.title(forKey: key) != nil) }
         #expect(IslandTool(key: "app:/Applications/Music.app") == nil && IslandTool(key: "island:lock") == .lock)

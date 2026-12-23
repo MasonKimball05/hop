@@ -48,6 +48,36 @@ import Testing
         #expect(some.isDone && some.text.hasPrefix("Re-running 1 of 2"))
     }
 
+    @Test func aRowHasAPageAndCanBeDismissed() async throws {
+        let suite = "GitHubChangesTests.\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let asked = Asked(), stand = changes(asked, ["graphql": #"{"data":{"repository":{"pullRequest":{"state":"OPEN","baseRefName":"main","headRefName":"b","commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"context":"deploy","state":"SUCCESS"}]}}}}]}}}}}"#])
+        func watcher() -> GitHubWatcher { GitHubWatcher(ask: { .failed }, count: { nil }, changes: stand, defaults: defaults) }
+        let json = #"{"data":{"viewer":{"login":"me","repositories":{"nodes":[]}},"mine":{"nodes":[{"id":"P1","number":7,"title":"A","url":"https://github.com/me/app/pull/7","updatedAt":"2026-12-21T10:00:00Z","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","repository":{"nameWithOwner":"me/app"},"commits":{"nodes":[]}}]},"asked":{"nodes":[]},"issues":{"issueCount":0}}}"#
+        let found = GitHubWatcher.Answer.found(try #require(GitHubActivity(json: Data(json.utf8))))
+        let github = watcher(), model = IslandModel()
+        github.take(found)
+        model.github = github
+        model.isOpen = true
+        model.page = .githubItem
+        let row = try #require(github.groups.first?.rows.first)
+        github.choose(row)
+        #expect(model.wanted == .open(.githubItem, cards: 0) && Island.Page.githubItem.back == .github)
+        let following = Task { await github.follow(row) }
+        for _ in 0..<200 where github.detail == nil { try await Task.sleep(for: .milliseconds(10)) }
+        following.cancel()
+        #expect(github.detail?.checks.map(\.name) == ["deploy"] && model.wanted == .open(.githubItem, cards: 1))
+        github.dismiss(row)
+        #expect(github.groups.isEmpty && github.dismissedCount == 1 && github.chosen?.id == "P1")
+        // The next time Hop opens too, until you ask for it back.
+        let next = watcher()
+        next.take(found)
+        #expect(next.groups.isEmpty)
+        next.showDismissed()
+        #expect(next.groups.count == 1 && next.dismissedCount == 0)
+        #expect(await asked.changes.isEmpty)
+    }
+
     @Test func aSecondClickDoesntDoItTwice() async {
         let asked = Asked(), github = GitHubWatcher(ask: { .failed }, count: { nil }, changes: changes(asked, [:])), subject = GitHubActivity.Subject.workflows(repo: "me/app", names: ["CI"], failed: [31])
         var said: [GitHubChanges.Result] = []

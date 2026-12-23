@@ -383,11 +383,12 @@ import Testing
     }
 
     @Test func defaultsMatchWhatHopHasAlwaysUsed() {
-        #expect(ShortcutAction.launcher.defaultShortcut.display == "\u{2325}Space")
-        #expect(ShortcutAction.ask.defaultShortcut.display == "\u{2325}\u{21E7}Space")
-        #expect(ShortcutAction.explain.defaultShortcut.display == "\u{2303}\u{2325}E")
-        // Every default is different.
-        #expect(Set(ShortcutAction.allCases.map(\.defaultShortcut)).count == ShortcutAction.allCases.count)
+        #expect(ShortcutAction.launcher.defaultShortcut?.display == "\u{2325}Space")
+        #expect(ShortcutAction.ask.defaultShortcut?.display == "\u{2325}\u{21E7}Space")
+        #expect(ShortcutAction.explain.defaultShortcut?.display == "\u{2303}\u{2325}E")
+        // Every default is different, and the video and display ones wait for you to choose.
+        let defaults = ShortcutAction.allCases.compactMap(\.defaultShortcut)
+        #expect(Set(defaults).count == defaults.count && defaults.count == ShortcutAction.allCases.count - 6)
     }
 
     @Test func savesOnlyChangesAndCanTurnOneOff() {
@@ -403,7 +404,7 @@ import Testing
         #expect(loaded[.launcher] == .some(ShortcutAction.launcher.defaultShortcut))
         #expect(Shortcuts.display(.copyText, from: defaults) == "no shortcut")
         // Back to defaults clears the stored value entirely.
-        Shortcuts.save(Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, .some($0.defaultShortcut)) }), to: defaults)
+        Shortcuts.save(Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.defaultShortcut) }), to: defaults)
         #expect(defaults.data(forKey: Shortcuts.defaultsKey) == nil)
     }
 }

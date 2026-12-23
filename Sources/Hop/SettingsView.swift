@@ -112,10 +112,10 @@ final class SettingsModel {
     func resetToDefaults() {
         stopRecording()
         recordingMessage = nil
-        shortcuts = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, .some($0.defaultShortcut)) })
+        shortcuts = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.defaultShortcut) })
         Shortcuts.save(shortcuts)
         var bindings = Bindings.load()
-        let defaults = Set(ShortcutAction.allCases.map(\.defaultShortcut))
+        let defaults = Set(ShortcutAction.allCases.compactMap(\.defaultShortcut))
         let given = bindings.shortcuts.filter { defaults.contains($0.value) }
         if !given.isEmpty {
             for key in given.keys { try? bindings.setShortcut(nil, for: key) }

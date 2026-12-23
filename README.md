@@ -106,6 +106,10 @@ unexpectedly, it offers to report that the next time it opens.
   - **Music**: what's playing in Music, Spotify and (with a version that offers it) Eclipse's
     tabs, with its cover and buttons. macOS asks once for each app, when you first press one.
     Shuffle and repeat are there too, and a star for your favorites in Music.
+    Videos in Eclipse and Media Player get buttons to go 10 seconds back or forward (Settings ▸
+    Shortcuts can give those keys), and YouTube in an Eclipse that offers them gets Like, captions,
+    speed, chapters and (for a tab you're not on) the mini player. The … menu downloads the video in an Eclipse tab, copies its
+    link (YouTube's at the time you're at), and has Pause Later: when it ends, or in 15 to 60 minutes.
     **Playlists** there starts a playlist, in order or shuffled, or a recent song, from the music
     app chosen in Settings. Spotify doesn't share either, so add its playlists there by link;
     its recent songs are the ones Hop has seen it play.
@@ -119,10 +123,12 @@ unexpectedly, it offers to report that the next time it opens.
     its folder in Finder or a terminal. Hop doesn't read the conversations.
   - **GitHub** (with [`gh`](https://cli.github.com) installed and signed in): your pull requests by
     what they need, reviews asked of you, and the latest runs of the repos you pushed to last.
-    Click one to open it; right-click for its link, or its folder if it's on this Mac. While your
+    Right-click one for its link, or its folder if it's on this Mac. While your
     checks run it says so beside the camera, and a message tells you when they pass or fail, a
     release is out, or someone wants your review. Hop asks GitHub through `gh` every two minutes,
-    every 20 seconds while something runs, and never sees your sign-in. Right-click a row to re-run
+    every 20 seconds while something runs, and never sees your sign-in. Click a row for a page
+    with each of its checks and the step that failed; point at it for a cross that dismisses it
+    until something changes (only in Hop). Right-click a row to re-run
     its failed checks (GitHub Actions only) or mark GitHub's notifications about it as read;
     those are the only two things Hop changes there, and it can't merge or comment. Settings ▸ Island turns it off.
   - **Notifications** (the bell at the top of the open island): the last two days of them, newest first. Other apps' are noticed as
@@ -142,10 +148,17 @@ unexpectedly, it offers to report that the next time it opens.
     and a speed test (macOS's own, against Apple's servers, only when you press it).
   - **Battery**: how long is left, how much power the Mac is using and for what, and its health.
     A message drops out of the notch at 20% and 10% (Settings can turn it off).
+  - **Displays**, in Controls: sliders for the built-in display, the keyboard light, and each
+    external monitor that takes its brightness over the cable (DDC/CI, on in most monitors' own
+    menus), with its volume when it offers that, and contrast on a right-click. **All Displays** moves
+    them together. Night Shift, True Tone and Dark Mode switch there too, and levels can be saved as
+    Day, Evening, Night or Focus, with shortcuts, or for focus sessions (right-click one). The
+    sliders keep up with the keys. macOS has no public way to do this, so an update to it
+    could take a slider away until Hop catches up.
   - **Timer, System, Disks and Keep Awake** have pages of their own.
   - **Screen Tools** (copy text, ask about an area, explain text, search menus, pick a color, and
     Move Window, which puts the window you're using in a half, quarter or third of the screen) and
-    **Controls** (Keep Awake, Dark Mode, Mute Mic, Screen Off, Lock) keep the rest together.
+    **Controls** (Displays, Keep Awake, Dark Mode, Mute Mic, Screen Off, Lock) keep the rest together.
     Settings ▸ Island chooses what's in each.
 - **Launch apps** with fuzzy search: "vsc" finds Visual Studio Code. Apps you open
   often rise to the top.

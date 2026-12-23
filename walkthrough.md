@@ -89,7 +89,8 @@ or has finished. Click one to go straight to it.
 
 With `gh` signed in, the GitHub page shows your pull requests grouped by what they need,
 plus the reviews you've been asked for. While checks run, it says so beside the camera,
-and a message tells you when they pass or fail. Right-click a row to re-run
+and a message tells you when they pass or fail. Click a row to see each
+of its checks, or dismiss it until something changes. Right-click a row to re-run
 its failed checks or mark it as read. Those are the only things Hop changes on GitHub: it
 can't merge or comment.
 

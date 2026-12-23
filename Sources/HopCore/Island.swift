@@ -11,7 +11,7 @@ public enum Island {
         return CGRect(x: left.maxX, y: screen.maxY - left.height, width: right.minX - left.maxX, height: left.height)
     }
 
-    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, notifications, download, timer, system, disks, network, battery, windows, screen, controls, awake }
+    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, githubItem, notifications, download, timer, system, disks, network, battery, windows, screen, controls, displays, awake }
 
     public enum Stage: Equatable, Sendable {
         /// Just the notch.
@@ -45,6 +45,11 @@ public enum Island {
     public static let sessionHeight = 44.0, sessionHeading = 16.0
     /// The row under the GitHub page's list.
     public static let githubButtons = 32.0
+    /// The page about one row of it.
+    public static let githubHeading = 58.0, checkHeight = 32.0
+    public static func githubChecks(_ count: Int) -> Double { count == 0 ? 60 : min(Double(count) * (checkHeight + 4) - 4, 212) }
+    /// The Displays page's sliders, of which there can be more than fit.
+    public static func displaysList(_ count: Int) -> Double { Double(min(max(count, 1), mostCards)) * (cardHeight + cardGap) - cardGap }
     /// Left clear under a page. One ending in buttons has to keep it, as a list above them
     /// would take it.
     public static let underPage = 16.0
@@ -174,6 +179,7 @@ public enum Island {
             case .shelf: cards == 0 ? 136 + below : min(rows(cards, columns: shelfColumns), Double(shelfRows)) * (fileHeight + cardGap) + 32 + below
             case .claude: cards == 0 ? 96 + below : sessionsHeight(cards, headings: headings) + below
             case .github: (cards == 0 ? 96 : sessionsHeight(cards, headings: headings)) + cardGap + githubButtons + below
+            case .githubItem: githubHeading + cardGap + githubChecks(cards) + cardGap + githubButtons + below
             case .notifications: (cards == 0 ? 96 + below : notificationsHeight(cards) + cardGap + githubButtons + below)
             // `headings`: 1 for a video's options, 2 for a playlist's; else `cards` downloads.
             case .download: (headings > 0 ? headings > 1 ? downloadListHeight : downloadHeight
@@ -184,6 +190,8 @@ public enum Island {
             case .network: networkHeight + below
             case .battery: batteryHeight + below
             case .windows: windowsHeight + below
+            // Then its switches and its saved levels.
+            case .displays: displaysList(cards) + 2 * (cardGap + githubButtons) + below
             case .awake: 82 + below
             }
             return CGSize(width: max(450, notch.width + 200), height: notch.height + underCamera + inside)

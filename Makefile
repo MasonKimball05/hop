@@ -42,7 +42,7 @@ app:
 	cp Resources/Hop.icns $(APP)/Contents/Resources/Hop.icns
 	@# What the What's New windows show.
 	cp CHANGELOG.md $(APP)/Contents/Resources/CHANGELOG.md
-	codesign --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(TIMESTAMP) $(APP)
+	scripts/sign.sh --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(TIMESTAMP) $(APP)
 	@codesign -dvv $(APP) 2>&1 | grep -E '^(Authority|Signature)=' | head -1
 
 # Hop.app zipped for sharing (what CI uploads and releases publish).
@@ -78,7 +78,7 @@ dmg: notarized
 	ln -s /Applications $(CACHE)/dmg/Applications
 	hdiutil create -volname Hop -srcfolder $(CACHE)/dmg -format UDZO -quiet $(DMG)
 	rm -rf $(CACHE)/dmg
-	codesign --sign "$(DEVELOPER_ID)" --timestamp $(DMG)
+	scripts/sign.sh --force --sign "$(DEVELOPER_ID)" --timestamp $(DMG)
 	@result=$$(xcrun notarytool submit $(DMG) $(NOTARY_AUTH) --wait --output-format json); echo "$$result"; \
 	if ! echo "$$result" | grep -Eq '"status" *: *"Accepted"'; then \
 		id=$$(echo "$$result" | sed -nE 's/.*"id" *: *"([^"]+)".*/\1/p'); \
@@ -90,11 +90,15 @@ dmg: notarized
 
 # Replaces ~/Applications/Hop.app and starts it.
 install: app
-	-pkill -x Hop
+	@$(QUIT)
 	rm -rf $(HOME)/Applications/Hop.app
 	mkdir -p $(HOME)/Applications
 	ditto $(APP) $(HOME)/Applications/Hop.app
 	open $(HOME)/Applications/Hop.app
+
+# Quits Hop and waits till it's gone (5 seconds at most): opening it while the old one is
+# still closing fails with error -600.
+QUIT = pkill -x Hop || true; for i in $$(seq 50); do pgrep -x Hop >/dev/null || break; sleep 0.1; done; sleep 0.3
 
 # Hop Dev: this checkout as its own app (~/Applications/HopDev.app), to try changes
 # before they ship. Its own bundle identifier, so its settings and permissions are
@@ -119,14 +123,14 @@ dev: app
 	plutil -remove CFBundleURLTypes $(DEV)/Contents/Info.plist
 	codesign --force --sign "$(SIGN)" --options runtime --entitlements $(ENTITLEMENTS) $(DEV)
 	@defaults read $(DEV_ID) >/dev/null 2>&1 || { defaults export com.masonkimball.Hop - | defaults import $(DEV_ID) - && echo "Hop Dev starts with a copy of Hop's settings."; }
-	-pkill -x Hop
+	@$(QUIT)
 	rm -rf $(HOME)/Applications/HopDev.app
 	ditto $(DEV) $(HOME)/Applications/HopDev.app
 	open $(HOME)/Applications/HopDev.app
 
 # Runs the built app without installing it.
 run: app
-	-pkill -x Hop
+	@$(QUIT)
 	open $(APP)
 
 clean:

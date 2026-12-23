@@ -149,6 +149,8 @@ public struct GitHubActivity: Equatable, Sendable {
         public let url: URL
         public let repo: String
         public let subject: Subject
+        /// How it stood: dismissed, it stays away until this is different.
+        public let stamp: String
     }
 
     public struct Group: Equatable, Identifiable, Sendable {
@@ -163,13 +165,20 @@ public struct GitHubActivity: Equatable, Sendable {
     static let longest = 6 * 3600.0
     static let mostRepos = 5
 
-    public func groups(now: Date) -> [Group] {
+    /// - Parameter dismissed: how each stood when it was put away, by its id.
+    public func groups(now: Date, dismissed: [String: String] = [:]) -> [Group] {
+        everything(now: now).map { group in Group(name: group.name, rows: group.rows.filter { dismissed[$0.id] != $0.stamp }) }.filter { !$0.rows.isEmpty }
+    }
+
+    private func everything(now: Date) -> [Group] {
+        // Not whether it can be merged, which GitHub often hasn't worked out yet.
+        func stamp(_ pull: Pull) -> String { "\(Int(pull.updated.timeIntervalSince1970)) \(pull.head) \(pull.checks.word)\(pull.standing == .conflicts ? " conflicts" : "")" }
         func row(_ pull: Pull, _ mark: Row.Mark, _ words: String?) -> Row {
-            Row(id: pull.id, mark: mark, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number)", words: words, when: pull.updated, url: pull.url, repo: pull.repo, subject: .pull(repo: pull.repo, number: pull.number))
+            Row(id: pull.id, mark: mark, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number)", words: words, when: pull.updated, url: pull.url, repo: pull.repo, subject: .pull(repo: pull.repo, number: pull.number), stamp: stamp(pull))
         }
         func rows(_ standing: Pull.Standing, _ mark: Row.Mark, _ words: String? = nil) -> [Row] { pulls.filter { $0.standing == standing }.map { row($0, mark, words) } }
         let reviews = asked.map { pull in
-            Row(id: "review-" + pull.id, mark: .review, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number) by \(pull.author)", words: "Review", when: pull.updated, url: pull.url, repo: pull.repo, subject: .pull(repo: pull.repo, number: pull.number))
+            Row(id: "review-" + pull.id, mark: .review, title: pull.title, detail: "\(Self.short(pull.repo)) #\(pull.number) by \(pull.author)", words: "Review", when: pull.updated, url: pull.url, repo: pull.repo, subject: .pull(repo: pull.repo, number: pull.number), stamp: stamp(pull))
         }
         let runs = repos.compactMap { Self.row($0, now: now) }.enumerated()
             .sorted { (Self.rank($0.element.mark), $0.offset) < (Self.rank($1.element.mark), $1.offset) }.map(\.element)
@@ -179,18 +188,30 @@ public struct GitHubActivity: Equatable, Sendable {
             Group(name: "Ready to merge", rows: rows(.ready, .ready)),
             Group(name: "Open", rows: rows(.waiting, .waiting, "Waiting") + rows(.draft, .waiting, "Draft")),
             Group(name: "Latest runs", rows: Array(runs.prefix(Self.mostRepos))),
-        ].filter { !$0.rows.isEmpty }
+        ]
     }
 
     private static func rank(_ mark: Row.Mark) -> Int { mark == .failed ? 0 : mark == .running ? 1 : 2 }
 
+    /// The latest of each workflow in a repo that's worth a row.
+    private static func recent(_ repo: Repository, now: Date) -> [Run] {
+        repo.runs.filter { now.timeIntervalSince($0.updated) < recent && $0.outcome != .none && ($0.outcome != .running || $0.isGoing(now)) }
+    }
+
+    /// Those runs' numbers on GitHub, what failed first.
+    public func runs(in repo: String, now: Date) -> [Int] {
+        let runs = repos.first { $0.name == repo }.map { Self.recent($0, now: now) } ?? []
+        return (runs.filter { $0.outcome == .failing } + runs.filter { $0.outcome == .running } + runs.filter { $0.outcome == .passing }).compactMap(\.number)
+    }
+
     private static func row(_ repo: Repository, now: Date) -> Row? {
-        let runs = repo.runs.filter { now.timeIntervalSince($0.updated) < recent && $0.outcome != .none && ($0.outcome != .running || $0.isGoing(now)) }
+        let runs = recent(repo, now: now)
         guard let last = runs.max(by: { $0.updated < $1.updated }) else { return nil }
         let failed = runs.filter { $0.outcome == .failing }, going = runs.filter { $0.outcome == .running }
         let (mark, words, about): (Row.Mark, String?, [Run]) = if !failed.isEmpty { (.failed, "Failed", failed) } else if !going.isEmpty { (.running, "Running", going) } else { (.passed, nil, runs) }
         return Row(id: "runs-" + repo.name, mark: mark, title: short(repo.name), detail: names(about), words: words, when: last.updated, url: (about.last ?? last).url, repo: repo.name,
-                   subject: .workflows(repo: repo.name, names: about.map(\.workflow), failed: failed.compactMap(\.number)))
+                   subject: .workflows(repo: repo.name, names: about.map(\.workflow), failed: failed.compactMap(\.number)),
+                   stamp: "\(words ?? "Passed") " + about.map { "\($0.id)" }.sorted().joined(separator: " "))
     }
 
     /// "CI and Release"; "3 workflows" when that would go on.

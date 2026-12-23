@@ -336,7 +336,7 @@ import Testing
 
     @Test func resetTakesBackADefaultAResultWasGivenAndSaysSo() throws {
         try withCleanShortcuts {
-            let explain = ShortcutAction.explain.defaultShortcut
+            let explain = try #require(ShortcutAction.explain.defaultShortcut)
             let other = Shortcut(keyCode: 123, modifiers: Shortcut.control | Shortcut.option, key: "\u{2190}")
             var bindings = Bindings()
             try bindings.setShortcut(explain, for: "sys:Left Half")

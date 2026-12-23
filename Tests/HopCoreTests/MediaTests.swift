@@ -67,6 +67,61 @@ import Testing
         }
     }
 
+    @Test func whatAVideoPageOffers() throws {
+        let said = ["ID  ": "t1", "Ettl": "Talk", "Esta": "playing", "Epos": "95", "Edur": "100", "Ecan": "toggle seek speed captions like", "Ecap": "off", "Elik": ""]
+        var talk = try #require(Media(eclipse: said, now: now))
+        #expect(talk.extras == [.speed, .captions, .like] && talk.can == [.toggle, .seek] && talk.hasCaptions == false && talk.isLiked == nil)
+        #expect(talk.canJump && talk.jumped(by: 10, at: now) == 100 && talk.jumped(by: -10, at: now + 2) == 87 && talk.jumped(by: -200, at: now) == 0)
+        // Twice as fast from here on, not from when it was last asked.
+        talk.apply(.speed, "2", now: now + 1)
+        #expect(talk.speed == 2 && talk.position(at: now + 2) == 98)
+        talk.apply(.like, "on", now: now); talk.apply(.captions, "on", now: now)
+        #expect(talk.isLiked == true && talk.hasCaptions == true)
+        #expect(Media.speeds.map(\.description) == ["0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0"])
+        // An Eclipse from before these, a live stream, a song, and Media Player.
+        let old = try #require(Media(eclipse: ["ID  ": "t1", "Ettl": "Talk", "Ecan": "toggle seek"]))
+        #expect(old.extras.isEmpty && !old.canJump && !Media(id: .music, title: "x", isPlaying: true, duration: 200, track: "x").canJump)
+        #expect(Media(mediaPlayer: said)?.extras == [])
+    }
+
+    @Test func linksToAVideo() throws {
+        func video(_ page: String) throws -> Media { try #require(Media(eclipse: ["ID  ": "t1", "Ettl": "Talk", "Esta": "paused", "Epos": "755.9", "Edur": "900", "pURL": page])) }
+        for page in ["https://www.youtube.com/watch?list=PL1&v=aB-9_x&si=me&t=3", "https://music.youtube.com/watch?v=aB-9_x", "https://m.youtube.com/shorts/aB-9_x"] {
+            let video = try video(page)
+            #expect(video.link?.absoluteString == "https://www.youtube.com/watch?v=aB-9_x" && video.link(at: now)?.absoluteString == "https://youtu.be/aB-9_x?t=755")
+        }
+        // A small player going on over YouTube's front page.
+        for page in ["https://www.youtube.com/", "https://www.youtube.com/watch?v=", "https://www.youtube.com/watch?v=a%26b", "file:///etc/passwd", "javascript:1", ""] { #expect(try video(page).link == nil) }
+        let other = try video("https://vimeo.com/123?utm_source=x")
+        #expect(other.link?.absoluteString == "https://vimeo.com/123" && other.link(at: now) == nil)
+        // Not YouTube, whatever it's called.
+        #expect(try video("https://notyoutube.com/watch?v=abc").link(at: now) == nil)
+    }
+
+    @Test func chapters() throws {
+        var said = ["ID  ": "t1", "Ettl": "Talk", "Esta": "playing", "Epos": "94", "Edur": "900", "Ecan": "seek mini", "Emin": "off", "Echp": "0\tIntro\n95.5\tPlanting\tseeds\nnan\tBad\n-1\tBad\nBad\n300\tWatering"]
+        let talk = try #require(Media(eclipse: said, now: now))
+        #expect(talk.chapters.map(\.title) == ["Intro", "Planting\tseeds", "Watering"] && talk.extras == [.mini] && talk.isMini == false)
+        #expect(talk.chapter(at: now)?.title == "Intro" && talk.chapter(at: now + 2)?.start == 95.5 && talk.chapter(at: now + 800)?.title == "Watering")
+        said["Ecan"] = "toggle" // nothing to jump with
+        #expect(Media(eclipse: said)?.chapters == [])
+    }
+
+    @Test func pausingLater() {
+        let first = PauseLater.at(now + 60)
+        #expect(first.step([], now: now) == .wait(60) && first.step([], now: now + 60) == .pause)
+        var video = Media(id: .eclipse(tab: "a"), title: "Talk", isPlaying: true, duration: 100, position: 0, asOf: now, track: "x")
+        let ending = PauseLater.ending(video.id, title: "Talk")
+        #expect(ending.step([video], now: now) == .wait(30) && ending.step([video], now: now + 80) == .wait(10) && ending.step([video], now: now + 95) == .wait(2))
+        #expect(ending.step([video], now: now + 99) == .pause)
+        video.speed = 2
+        #expect(ending.step([video], now: now + 49.5) == .pause)
+        video.isPlaying = false
+        #expect(ending.step([video], now: now + 99) == .wait(5))
+        video.title = "The next one"
+        #expect(ending.step([video], now: now) == .callOff && ending.step([], now: now) == .callOff)
+    }
+
     private func tab(_ id: String, _ plays: Bool, at position: Double? = 100, asOf: Date) -> Media {
         Media(id: .eclipse(tab: id), title: "x", isPlaying: plays, duration: 3600, position: position, asOf: asOf, track: "x")
     }

@@ -65,6 +65,7 @@ final class IslandModel {
     var github: GitHubWatcher?
     var notifications: NotificationWatcher?
     var desk: DownloadDesk?
+    var displays: DisplayControl?
     @ObservationIgnored var received: (Shelf.Drop, [URL]) -> Void = { _, _ in }
 
     /// What's playing elsewhere; none in checks that don't need it.
@@ -111,9 +112,11 @@ final class IslandModel {
         case .shelf: shelf?.files.count ?? 0
         case .claude: claude?.sessions.count ?? 0
         case .github: githubGroups.reduce(0) { $0 + $1.rows.count }
+        case .githubItem: github?.detail?.checks.count ?? 0
         case .notifications: notifications?.items.count ?? 0
         case .download: desk?.jobs.count ?? 0
         case .screen: tools.count { $0.parent == .screen }
+        case .displays: displays?.rows ?? 0
         case .controls: tools.count { $0.parent == .controls }
         default: 0
         }
@@ -121,12 +124,13 @@ final class IslandModel {
     private var headings: Int {
         switch page {
         case .claude: ClaudeSession.headings(claude?.sessions ?? [])
-        case .github: githubGroups.count
+        // One more for the line that brings back what was dismissed.
+        case .github: githubGroups.count + (github?.dismissedCount ?? 0 > 0 ? 1 : 0)
         case .download: desk?.videos.isEmpty != false ? 0 : desk?.isPlaylist == true ? 2 : 1
         default: 0
         }
     }
-    private var githubGroups: [GitHubActivity.Group] { github?.activity?.groups(now: .now) ?? [] }
+    private var githubGroups: [GitHubActivity.Group] { github?.groups ?? [] }
     var wantsLift: Bool { isPointed && (wanted == .rest || wanted == .beside) }
     /// What's free on each side of the notch, so it covers nothing in the menu bar.
     var room = Island.Sides.open
@@ -398,6 +402,7 @@ struct IslandView: View {
                 case .shelf: if let shelf = model.shelf { IslandShelf(model: model, shelf: shelf) }
                 case .claude: if let claude = model.claude { IslandClaude(model: model, claude: claude) }
                 case .github: if let github = model.github { IslandGitHub(model: model, github: github) }
+                case .githubItem: if let github = model.github { IslandGitHubItem(model: model, github: github) }
                 case .notifications: if let notifications = model.notifications { IslandNotifications(model: model, watcher: notifications) }
                 case .download: if let desk = model.desk { IslandDownload(model: model, desk: desk) }
                 case .timer: IslandTimer(model: model)
@@ -408,6 +413,7 @@ struct IslandView: View {
                 case .windows: IslandWindows(model: model)
                 case .screen: IslandMenu(model: model, parent: .screen)
                 case .controls: IslandMenu(model: model, parent: .controls)
+                case .displays: if let displays = model.displays { IslandDisplays(displays: displays) }
                 case .awake: IslandAwake(model: model)
                 }
             }
@@ -434,9 +440,10 @@ extension Island.Page {
         switch self {
         case .home, .menu, .notifications: .home
         case .playlists: .music
+        case .githubItem: .github
         case .download: .shelf
         case .disks, .network, .battery: .system
-        case .awake: .controls
+        case .displays, .awake: .controls
         case .windows: .screen
         default: .menu
         }
@@ -450,7 +457,7 @@ extension Island.Page {
         case .playlists: "Play"
         case .shelf: "Files"
         case .claude: "Claude Code"
-        case .github: "GitHub"
+        case .github, .githubItem: "GitHub"
         case .notifications: "Notifications"
         case .download: "Download"
         case .timer: "Timer"
@@ -461,6 +468,7 @@ extension Island.Page {
         case .windows: "Move Window"
         case .screen: "Screen Tools"
         case .controls: "Controls"
+        case .displays: "Displays"
         case .awake: "Keep Awake"
         }
     }

@@ -343,6 +343,15 @@ public enum Eclipse {
         case .seek: "SkMd"
         }
     }
+    /// Each takes the tab, and what it should be: "1.5", or "on" or "off".
+    public static func command(_ extra: Media.Extra) -> String {
+        switch extra {
+        case .speed: "SpMd"
+        case .captions: "CpMd"
+        case .like: "LkMd"
+        case .mini: "MnMd"
+        }
+    }
     public static func canControlMedia(dictionary: String) -> Bool { dictionary.contains("code=\"Eclp\(nowPlayingCommand)\"") }
 
     // MARK: Links
