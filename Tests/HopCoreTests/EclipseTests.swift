@@ -129,6 +129,24 @@ import Testing
         #expect(folders[1].new.isEmpty)
     }
 
+    /// A GitHub folder named "Pull Requests" with only notifications that are new.
+    @Test func saysWhichSectionIsNew() throws {
+        func folder(_ sections: String, live: String = #""kind": "github", "query": "overview""#) throws -> Eclipse.LiveFolder {
+            let json = #"{"spaces": [{"id": "s", "name": "Home", "pinned": [{"type": "folder", "id": "f", "name": "Pull Requests", "live": {\#(live), "refreshed": 1.0, "seen": ["https://a/seen"]}, "children": [\#(sections)]}]}]}"#
+            return try #require(Eclipse.session(from: Data(json.utf8))?.liveFolders.first)
+        }
+        func section(_ name: String, _ urls: String...) -> String {
+            #"{"type": "folder", "name": "\#(name)", "children": [\#(urls.map { #"{"id": "\#($0)", "title": "T", "url": "https://a/\#($0)"}"# }.joined(separator: ","))]}"#
+        }
+        func place(_ folder: Eclipse.LiveFolder) -> String { folder.place(of: folder.new) }
+        let notifications = try folder(section("My Pull Requests", "seen") + "," + section("Notifications", "pull/59", "issues/38"))
+        #expect(notifications.new.count == 2 && notifications.place(of: notifications.new) == "GitHub Notifications")
+        #expect(try place(folder(section("app", "1") + "," + section("Notifications", "2"))) == "app and GitHub Notifications")
+        #expect(try place(folder(section("app", "1") + "," + section("web", "2") + "," + section("Notifications", "3"))) == "GitHub")
+        // A plain feed has no sections.
+        #expect(try place(folder(#"{"id": "1", "title": "T", "url": "https://a/1"}"#, live: #""kind": "feed""#)) == "Pull Requests")
+    }
+
     /// The same GitHub feed pinned in several Spaces is one Live Folder in Hop's menu,
     /// with each unread item once.
     @Test func mergesTheSameFeedPinnedInSeveralSpaces() throws {

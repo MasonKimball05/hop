@@ -16,8 +16,15 @@ final class EclipseWatcher {
         let detail: String
         let url: String
         /// What reading it marks as read: a page change's time, or a folder's item addresses.
-        fileprivate let changed: Date?
-        fileprivate let items: [String]
+        let changed: Date?
+        let items: [String]
+
+        /// Whether it has anything `before` didn't. Fewer items, as when you've read some
+        /// in Eclipse, is no news.
+        func isNews(since before: [Update]) -> Bool {
+            guard let old = before.first(where: { $0.id == id }) else { return true }
+            return changed != old.changed || !Set(items).isSubset(of: old.items)
+        }
     }
 
     private(set) var updates: [Update] = [] {
@@ -114,11 +121,11 @@ final class EclipseWatcher {
         let folders = Eclipse.mergedByFeed(session.liveFolders).compactMap { folder -> Update? in
             let new = folder.new.filter { !opened.contains($0.url) }
             guard let first = new.first else { return nil }
-            return Update(id: "folder:" + folder.id, kind: .folder, title: "\(new.count) new in \(folder.name)",
+            return Update(id: "folder:" + folder.id, kind: .folder, title: "\(new.count) new in \(folder.place(of: new))",
                           detail: new.prefix(3).map(\.title).joined(separator: " \u{00B7} "), url: first.url, changed: nil,
                           items: new.map(\.url))
         }
-        let fresh = (pages + folders).filter { next in !updates.contains { $0.id == next.id && $0.title == next.title } }
+        let fresh = (pages + folders).filter { $0.isNews(since: updates) }
         updates = pages + folders
         // A note for what's new since the last check (not on Hop's own first look).
         if hasLooked, let first = fresh.first {

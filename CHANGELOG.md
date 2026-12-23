@@ -20,6 +20,20 @@ Settings button. Bullets can wrap onto more lines, and have **bold** and `code` 
 A version needs only the short list; the sections are for See Details.
 -->
 
+## 1.8.1
+
+- News from an Eclipse GitHub folder says which section it’s in, not just the folder’s name
+- The hare in the menu bar shows its color again: blue for Eclipse news, orange for a coding error
+
+### Eclipse
+
+- Fixed: New notifications in a GitHub folder named “Pull Requests” were called new pull requests, even for an issue or something already merged. Hop now says “5 new in GitHub Notifications”, or names the repo
+- Fixed: Reading some of a folder’s new items in Eclipse no longer brings up another note about the rest
+
+### Menu Bar
+
+- Fixed: The hare could turn solid black instead of blue or orange
+
 ## 1.8.0
 
 - Click something on the island’s GitHub page to see each of its checks, with a button to open it

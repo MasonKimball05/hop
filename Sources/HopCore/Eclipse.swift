@@ -69,6 +69,25 @@ public enum Eclipse {
         public struct Item: Equatable, Sendable {
             public let title: String
             public let url: String
+            /// The sub-folder it's in, in a GitHub folder: "Notifications", or a repo.
+            public var section: String? = nil
+        }
+
+        /// Where `items` of it are, by section: a GitHub folder can be named "Pull Requests"
+        /// and have five new notifications, about issues or what's merged already.
+        public func place(of items: [Item]) -> String {
+            let isGitHub = feed.contains("kind=github")
+            var places: [String] = []
+            for item in items {
+                guard let section = item.section else { return name }
+                let place = isGitHub && section == "Notifications" ? "GitHub Notifications" : section
+                if !places.contains(place) { places.append(place) }
+            }
+            return switch places.count {
+            case 0: name
+            case 1...2: places.joined(separator: " and ")
+            default: isGitHub ? "GitHub" : name
+            }
         }
     }
 
@@ -189,13 +208,13 @@ public enum Eclipse {
     private static func liveFolder(_ folder: [String: Any], live: [String: Any], space: String?) -> LiveFolder {
         let seen = Set(live["seen"] as? [String] ?? [])
         var new: [LiveFolder.Item] = []
-        func walk(_ items: Any?) {
+        func walk(_ items: Any?, section: String? = nil) {
             for item in items as? [[String: Any]] ?? [] {
-                if item["type"] as? String == "folder" { walk(item["children"]); continue }
+                if item["type"] as? String == "folder" { walk(item["children"], section: item["name"] as? String ?? section); continue }
                 let home = (item["home_url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 guard let key = home ?? item["url"] as? String, !seen.contains(key) else { continue }
                 let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? key
-                new.append(LiveFolder.Item(title: title, url: key))
+                new.append(LiveFolder.Item(title: title, url: key, section: section))
             }
         }
         // Before its first refresh, Eclipse counts everything already there as seen.
