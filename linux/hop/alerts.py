@@ -40,6 +40,7 @@ def needs_restart(path=RESTART):
 def problems(services, apps, used, free, warm, restart):
     found = [Problem(("yours:" if one.is_yours else "service:") + one.unit, f"{one.name} failed", one.about, "services") for one in services if one.state == "failed"]
     found += [Problem("homebase:" + one.name, f"{one.title} crashed", "homebase is starting it again" if one.state == "backoff" else "homebase won’t start it again by itself", "homebase") for one in apps or [] if one.has_crashed]
+    found += [Problem("backup:" + one.name, f"{one.title} wasn’t backed up", one.backup_problem, "homebase") for one in apps or [] if one.backup_problem]
     if used is not None and used >= FULL:
         found.append(Problem("disk", "The disk is almost full", f"{computer.size(free)} left", "files"))
     if warm is not None and warm >= HOT:

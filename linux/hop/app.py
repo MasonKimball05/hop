@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import alerts, look, prefs, receive, receiver, release  # noqa: E402
+from . import alerts, clip, look, prefs, receive, receiver, release, saved  # noqa: E402
 from .window import Window, in_background  # noqa: E402
 
 APP_ID = "com.masonkimball.Hop"
@@ -62,6 +62,9 @@ class Hop(Adw.Application):
         self.prefs = prefs.Prefs(os.path.join(GLib.get_user_data_dir(), "hop"))
         self.receiver = receiver.Receiver(self.downloads(), lambda names: GLib.idle_add(lambda: self.files_came(names) and False))
         self.sync_receiver()
+        self.clips = clip.History()
+        self.clip_watcher = clip.Watcher([*START, "clipboard"], lambda text: GLib.idle_add(lambda: self.copied(text) and False))
+        self.sync_clipboard()
         self.look_around()
         GLib.timeout_add_seconds(60, self.look_around)
         # Stays running with its window closed, so the next time is quick.
@@ -70,9 +73,25 @@ class Hop(Adw.Application):
     def do_shutdown(self):
         if self.receiver:
             self.receiver.stop()
+            self.clip_watcher.stop()
         Adw.Application.do_shutdown(self)
 
     # MARK: In the background
+
+    def sync_clipboard(self):
+        if self.prefs["keeps_clipboard"]:
+            self.clip_watcher.start()
+        else:
+            self.clip_watcher.stop()
+            self.clips.items = []
+
+    def copied(self, text):
+        # One on its way when you turned it off.
+        if not self.prefs["keeps_clipboard"]:
+            return
+        self.clips.add(text)
+        if self.window and self.window.page == "clipboard" and self.window.get_visible():
+            self.window.fill()
 
     @staticmethod
     def downloads():
@@ -91,8 +110,29 @@ class Hop(Adw.Application):
         note.add_button("Show", "app.downloads")
         self.send_notification(None, note)
 
+    @property
+    def is_busy(self):
+        """With something going that wouldn't outlast starting again."""
+        return bool(self.window and (self.window.panels["timer"].left or self.window.awake or self.window.is_working))
+
+    @property
+    def is_updated(self):
+        """Whether there's another Hop on the disk by now, all of it."""
+        now = _installed()
+        return bool(now and now != self.began_as and release.is_whole())
+
+    def start_again(self, words):
+        """The one on the disk takes over from this one, and does what `words` say."""
+        self.receiver.stop()
+        self.clip_watcher.stop()
+        GLib.idle_add(lambda: os.execv(sys.executable, [*START, *words]))
+
     def look_around(self):
         """Every minute, for something you'd want to know."""
+        # Installed without Hop, as by Ubuntu's updater. Not while you're using it.
+        if not self.is_busy and not (self.window and self.window.get_visible()) and self.is_updated:
+            self.start_again(["background"])
+            return False
         self.look_for_newer()
         if self.prefs["alerts"] and not self.is_looking:
             self.is_looking = True
@@ -119,6 +159,11 @@ class Hop(Adw.Application):
             note.set_body(one.about)
             note.set_default_action_and_target("app.page", GLib.Variant("s", one.page))
             self.send_notification("alert:" + one.id, note)
+
+    def command_done(self, name, worked):
+        note = Gio.Notification.new(f"{name} is done" if worked else f"{name} didn’t work")
+        note.set_default_action_and_target("app.page", GLib.Variant("s", "commands"))
+        self.send_notification("command", note)
 
     def look_for_newer(self, done=None):
         """Once a day, or now if `done` wants to know; it gets whether GitHub answered."""
@@ -180,13 +225,10 @@ class Hop(Adw.Application):
 
     def do_command_line(self, line):
         words = line.get_arguments()[1:]
-        now = _installed()
-        is_busy = self.window and (self.window.panels["timer"].left or self.window.awake)
         # What you sent is for this one: started again with it, it would be in the list of processes.
-        if now and now != self.began_as and not is_busy and words[:1] != ["receive"]:
-            # Updated since it started: the new one takes over, and does what was asked.
-            self.receiver.stop()
-            GLib.idle_add(lambda: os.execv(sys.executable, [*START, *words]))
+        if words[:1] != ["receive"] and not self.is_busy and self.is_updated:
+            # Updated since it started. A window that's open comes back.
+            self.start_again([] if words == ["background"] and self.window and self.window.get_visible() else words)
             return 0
         if words[:1] == ["receive"] and len(words) == 2:
             self.receive(words[1])
@@ -224,6 +266,10 @@ class Hop(Adw.Application):
 
 def main():
     GLib.set_application_name("Hop")
+    if sys.argv[1:2] == ["run"]:
+        sys.exit(saved.run_here(sys.argv[2]) if len(sys.argv) == 3 else "hop run ID")
+    if sys.argv[1:] == ["clipboard"]:
+        sys.exit(clip.main())
     if sys.argv[1:2] == ["receive"]:
         text = receive.read(sys.stdin.buffer)
         if not text:

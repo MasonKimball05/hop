@@ -153,8 +153,12 @@ unexpectedly, it offers to report that the next time it opens.
     free space, and its processes, services and Docker containers. Hop runs one read-only script
     there over SSH every few seconds while the page is open, and every five minutes to say when
     something's wrong (Settings can turn that off). You can start, stop or restart your own services,
-    containers and [homebase](https://github.com/MasonKimball05/homebase)'s apps there, and send it
-    your clipboard; Hop asks before it stops or restarts anything. It uses your SSH key, never a
+    containers and [homebase](https://github.com/MasonKimball05/homebase)'s apps there, read those apps'
+    logs and when they were last backed up, and run commands you saved in Hop there. Send it your
+    clipboard, or files: drop them on the island and choose **To Mini PC**, and they land in its
+    Downloads, never over another file. **Shared Clipboard** (Settings ▸ Island, off at first)
+    keeps one SSH connection open so text copied on either can be pasted on the other, except what a
+    password manager marks as private. Hop says when it goes offline, and when it's back. Hop asks before it stops or restarts anything. It uses your SSH key, never a
     password, and only goes to a computer you've connected to before: run `ssh name@minipc.local`
     once first. [Setting one up](linux/README.md#from-your-mac) has the steps.
   - **Displays**, in Controls: sliders for the built-in display, the keyboard light, and each
@@ -162,7 +166,10 @@ unexpectedly, it offers to report that the next time it opens.
     menus), with its volume when it offers that, and contrast on a right-click. **All Displays** moves
     them together. Night Shift, True Tone and Dark Mode switch there too, and levels can be saved as
     Day, Evening, Night or Focus, with shortcuts, or for focus sessions (right-click one). The
-    sliders keep up with the keys. macOS has no public way to do this, so an update to it
+    sliders keep up with the keys, and the brightness keys can change the monitor the pointer is on
+    (Settings ▸ Island, off at first; needs Accessibility). The button beside a slider has the
+    display's resolution and refresh rate, which go back after 15 seconds unless you keep them, and
+    the monitor's inputs, when it says which it has. macOS has no public way to do this, so an update to it
     could take a slider away until Hop catches up.
   - **Timer, System, Disks and Keep Awake** have pages of their own.
   - **Screen Tools** (copy text, ask about an area, explain text, search menus, pick a color, and

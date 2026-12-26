@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from hop import alerts, computer, eclipse, files, homebase, media, prefs, receive, receiver, release, search, shortcut, startup, tailnet, units  # noqa: E402
+from hop import alerts, clip, computer, eclipse, files, homebase, media, prefs, receive, receiver, release, saved, search, shortcut, startup, tailnet, units  # noqa: E402
 
 
 class Search(unittest.TestCase):
@@ -190,6 +190,63 @@ class Rest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 homebase.request(what, name)
 
+    def test_homebase_backups_and_logs(self):
+        found = homebase.apps(json.dumps({"apps": [{"name": "a", "state": "running"}, {"name": "b", "state": "running"}, {"name": "c", "state": "running"}, {"name": "d", "state": "running"}],
+                                          "extra": {"backups": {"apps": {"a": {"last_good": "2026-12-26T03:30:00.123456789-06:00"}, "b": {"last_good": "0001-01-01T00:00:00Z", "error": "disk full"}, "c": {"last_good": "0001-01-01T00:00:00Z"}}}}}))
+        now = found[0].backed_up + 5 * 3600
+        self.assertEqual([one.backup_words(now) for one in found], ["backed up 5 h ago", "backup failed", "not backed up yet", ""])
+        self.assertEqual([one.id for one in alerts.problems([], found, None, 0, None, False)], ["backup:b"])
+        self.assertTrue(homebase.lines('[{"seq": 1, "time": "2026-12-26T03:30:00.123456789Z", "stream": "out", "text": "hello"}]').endswith(":30:00  hello"))
+        self.assertEqual([homebase.lines(text) for text in ("null", "<html>", '[{"text": 1}]')], ["", None, None])
+        self.assertIsNone(homebase.logs("../x"))
+
+    def test_saves_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(saved.load("commands", folder), [])
+            self.assertTrue(saved.put("commands", " Say it ", "echo said $HOME\nexit 3\n", folder=folder) and saved.put("commands", "Another", "true", folder=folder))
+            self.assertFalse(saved.put("commands", "", "true", folder=folder) or saved.put("commands", "Nothing", " \n", folder=folder))
+            other, one = saved.load("commands", folder)
+            self.assertEqual((one.name, one.text, saved.is_id(one.id)), ("Say it", "echo said $HOME\nexit 3", True))
+            self.assertEqual(os.stat(os.path.join(folder, "commands.json")).st_mode & 0o777, 0o600)
+            self.assertEqual((saved.run_here(one.id, folder), saved.run_here(other.id, folder)), (3, 0))
+            # Only what's saved: never a command by itself.
+            self.assertEqual([saved.run_here(text, folder) for text in ("echo hi", "", "0" * 12)], [1, 1, 1])
+            saved.put("commands", "Changed", "true", one.id, folder)
+            saved.remove("commands", other.id, folder)
+            self.assertEqual([(found.id, found.name) for found in saved.load("commands", folder)], [(one.id, "Changed")])
+            with open(os.path.join(folder, "snippets.json"), "w") as file:
+                file.write('[{"id": "../../x", "name": "a", "text": "b"}]')
+            self.assertEqual(saved.load("snippets", folder), [])
+
+    def test_fills_in_snippets(self):
+        at = time.mktime((2026, 1, 5, 0, 7, 0, 0, 0, -1))
+        self.assertEqual(saved.filled("{date} {time} {isodate} [{clipboard}]", "x", at), "Jan 5, 2026 12:07 AM 2026-01-05 [x]")
+
+    def test_clipboard(self):
+        self.assertEqual(clip.text_of(clip.line("a\n’\u2028b")), "a\n’\u2028b")
+        self.assertEqual(clip.line("a\nb").count("\n"), 1)
+        self.assertEqual([clip.text_of(said) for said in ("", "x", "[]", '{"text": 1}', '{"text": " "}', clip.line("a" * (clip.MOST + 1)))], [None] * 6)
+        self.assertEqual([clip.is_private(kinds) for kinds in (["text/plain", "x-kde-passwordManagerHint"], ["text/plain"], [])], [True, False, False])
+        history = clip.History()
+        for text in [str(n) for n in range(60)] + ["55"]:
+            history.add(text)
+        history.remove("58")
+        self.assertEqual((len(history.items), history.items[:3]), (49, ["55", "59", "57"]))
+
+    def test_watches_the_clipboard(self):
+        found, came = [], threading.Event()
+        # Says one thing, nonsense, then another, and waits to be told to stop.
+        says = 'import sys; print(\'{"text": "one"}\\nwhat\\n{"text": "two"}\', flush=True); sys.stdin.read()'
+        watcher = clip.Watcher([sys.executable, "-c", says], lambda text: (found.append(text), len(found) == 2 and came.set()))
+        watcher.start()
+        self.assertTrue(came.wait(10))
+        process = watcher.process
+        watcher.stop()
+        process.wait(10)
+        self.assertEqual((found, watcher.is_on), (["one", "two"], False))
+        process.stdin.close()
+        process.stdout.close()
+
     def test_files(self):
         with tempfile.TemporaryDirectory() as home:
             for path in ("Documents/essay draft.odt", "Documents/essay.pdf", ".secret/essay.txt", "app/node_modules/essay.js"):
@@ -291,6 +348,7 @@ class Rest(unittest.TestCase):
                 self.assertEqual(release.download(one, folder), (None, "offline"))
             self.assertEqual(os.listdir(folder), [])
         self.assertEqual(release.install("/d/a b.deb")[-1], "/d/a b.deb")
+        self.assertEqual((release.install_here("/d/a b.deb")[0], release.install_here("/d/a b.deb")[-1]), ("pkexec", "/d/a b.deb"))
 
     def test_stops_what_keeps_crashing(self):
         self.assertTrue(homebase.App("a", "A", "backoff", "", 0, 3).can_stop and computer.Container("a", "restarting", "", "").can_stop and computer.Service("a.service", "", "auto-restart").can_stop)

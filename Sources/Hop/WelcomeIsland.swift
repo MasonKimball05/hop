@@ -98,7 +98,7 @@ struct IslandTour: View {
         model.isOpen = part == .open
         model.message = part == .message
             ? .init(text: "Made \u{201C}Trip.mp4\u{201D}", symbol: "checkmark.circle.fill", choices: [.init(title: "Show", symbol: "folder") {}]) : nil
-        model.drop = part == .files ? .init(files: [URL(filePath: "/Trip.mov")], places: Shelf.Drop.allCases, isNear: true, over: 0) : nil
+        model.drop = part == .files ? .init(files: [URL(filePath: "/Trip.mov")], places: [.keep, .convert, .ask], isNear: true, over: 0) : nil
         model.stage = model.wanted
     }
 }

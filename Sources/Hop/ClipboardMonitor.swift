@@ -11,6 +11,8 @@ final class ClipboardMonitor {
     private var timer: Timer?
     private var paused = false
     private let onCopy: (String) -> Void
+    /// What Hop itself puts there for you, as when you pick an old one.
+    var onWrite: (String) -> Void = { _ in }
 
     init(onCopy: @escaping (String) -> Void) {
         self.onCopy = onCopy
@@ -22,8 +24,10 @@ final class ClipboardMonitor {
         timer?.tolerance = 0.2
     }
 
-    /// Writes text to the clipboard without recording it again.
-    func write(_ text: String) {
+    /// Writes text to the clipboard without recording it again. Not told of when it came from
+    /// another computer, or it would go straight back.
+    func write(_ text: String, isFromElsewhere: Bool = false) {
+        if !isFromElsewhere { onWrite(text) }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         lastChange = pasteboard.changeCount

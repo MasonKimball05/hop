@@ -126,4 +126,87 @@ import Testing
         displays.set(.keyboard, to: 0.9)
         try await wait { displays.lights[3].value == 0.2 }
     }
+
+    // MARK: Sizes, inputs and keys
+
+    private actor Desk {
+        var used: [String] = []
+        func use(_ mode: DisplayMode, _ isKept: Bool) -> Bool { used.append("\(mode.width)\(isKept ? " kept" : "")"); return mode.width != 1 }
+        func show(_ input: UInt8) -> Bool { used.append("input \(input)"); return true }
+    }
+    private nonisolated static let small = DisplayMode(width: 1920, height: 1080, rate: 60, isSharp: true), big = DisplayMode(width: 2560, height: 1440, rate: 60, isSharp: true)
+
+    private func control(_ desk: Desk) -> DisplayControl {
+        var hardware = LightHardware(online: { [1, 2] }, find: { _, _ in
+            [Light(id: .display(1), kind: .builtIn, name: "Built-in", value: 0.5, key: "builtIn"), Light(id: .display(2), kind: .monitor, name: "Desk", value: 0.5, key: "desk")]
+        }, read: { _ in nil }, write: { _, _ in true })
+        hardware.modes = { $0 == 2 ? (Self.small, [Self.small, Self.big]) : nil }
+        hardware.use = { mode, _, isKept in await desk.use(mode, isKept) }
+        hardware.inputs = { _ in (0x0F, [0x0F, 0x11]) }
+        hardware.show = { input, _ in await desk.show(input) }
+        return DisplayControl(hardware, defaults: UserDefaults(suiteName: "DisplayControlTests.none")!)
+    }
+
+    @Test func aNewSizeGoesBackByItself() async throws {
+        let desk = Desk(), displays = control(desk)
+        var asked: [DisplayControl.Trial?] = []
+        displays.asks = { asked.append($0) }
+        displays.trialLength = 0.1
+        // For the keys alone it doesn't ask a monitor for its inputs, which is slow.
+        await displays.getReady()
+        try await wait { displays.sizes[2] != nil }
+        #expect(displays.inputs.isEmpty)
+        let watching = Task { await displays.watch() }
+        defer { watching.cancel() }
+        try await wait { displays.inputs["desk"] != nil }
+        await displays.use(Self.big, on: 2)
+        #expect(displays.sizes[2]?.now == Self.big && displays.trial != nil)
+        try await wait { displays.trial == nil }
+        try await wait { await desk.used == ["2560", "1920 kept"] }
+        try await wait { displays.sizes[2]?.now == Self.small }
+        #expect(asked.count == 2 && asked[1] == nil)
+        // Kept, it stays.
+        await displays.use(Self.big, on: 2)
+        await displays.keep()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(await desk.used.suffix(2) == ["2560", "2560 kept"] && displays.sizes[2]?.now == Self.big)
+        // One that doesn't work changes nothing.
+        await displays.use(DisplayMode(width: 1, height: 1, rate: 0, isSharp: false), on: 2)
+        #expect(displays.trial == nil && displays.sizes[2]?.now == Self.big)
+        let monitor = try #require(displays.lights.last)
+        await displays.show(0x11, on: monitor)
+        #expect(await desk.used.last == "input 17" && displays.inputs["desk"]?.now == 0x11)
+    }
+
+    @Test func sizesToPickFrom() {
+        let all = [Self.small, Self.big, DisplayMode(width: 1920, height: 1080, rate: 144, isSharp: true), DisplayMode(width: 1920, height: 1080, rate: 60, isSharp: false)]
+        #expect(DisplayMode.sizes(all, near: 60) == [Self.big, Self.small] && DisplayMode.sizes(all, near: 144).last?.rate == 144)
+        #expect(DisplayMode.rates(all, for: Self.small).map(\.speed) == ["144 Hz", "60 Hz"])
+    }
+
+    @Test func keysStepTheMonitorsBrightness() async throws {
+        let displays = control(Desk())
+        await displays.getReady()
+        #expect(displays.step(1, by: 1.0 / 16) == nil && displays.step(9, by: 1.0 / 16) == nil)
+        #expect(displays.step(2, by: 1.0 / 16)?.value == 9.0 / 16 && displays.step(2, by: -1.0 / 16)?.value == 0.5)
+        displays.set(.display(2), to: 0.52)
+        #expect(displays.step(2, by: 1.0 / 16)?.value == 9.0 / 16)
+        displays.set(.display(2), to: 1)
+        #expect(displays.step(2, by: 1.0 / 16)?.value == 1)
+    }
+
+    @Test func takesOnlyBrightnessKeysOverAMonitor() {
+        #expect(BrightnessKeys.read(data: 2 << 16 | 0x0A << 8) == .init(isUp: true, isDown: true) && BrightnessKeys.read(data: 3 << 16 | 0x0B << 8) == .init(isUp: false, isDown: false))
+        // Volume up, and play.
+        #expect(BrightnessKeys.read(data: 0 << 16 | 0x0A << 8) == nil && BrightnessKeys.read(data: 16 << 16 | 0x0A << 8) == nil)
+        let keys = BrightnessKeys()
+        var on: UInt32? = 2, steps: [Double] = []
+        keys.pointer = { on }
+        keys.press = { display, step in if display == 2 { steps.append(step) }; return display == 2 }
+        #expect(keys.take(.init(isUp: true, isDown: true), isFine: false) && keys.take(.init(isUp: true, isDown: false), isFine: false))
+        #expect(!keys.take(.init(isUp: true, isDown: false), isFine: false))
+        on = 1
+        #expect(!keys.take(.init(isUp: false, isDown: true), isFine: true) && !keys.take(.init(isUp: false, isDown: false), isFine: true))
+        #expect(steps == [1.0 / 16])
+    }
 }

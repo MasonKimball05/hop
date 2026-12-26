@@ -32,6 +32,22 @@ import Testing
         #expect(DDC.refuses(none, DDC.volume) && DDC.answer(none, about: DDC.volume) == nil && !DDC.refuses(good, DDC.brightness) && !DDC.refuses(bad, DDC.brightness))
     }
 
+    @Test func inputs() {
+        #expect(DDC.capabilities(from: 0) == [0x83, 0xF3, 0, 0, 0x6E ^ 0x51 ^ 0x83 ^ 0xF3] && DDC.capabilities(from: 300)[2...3] == [1, 44])
+        // A piece with "vcp", from the 32nd letter on.
+        var piece: [UInt8] = [0x6E, 0x86, 0xE3, 0, 32, 0x76, 0x63, 0x70]
+        piece.append(piece.reduce(0x50, ^))
+        #expect(DDC.piece(piece + [0, 0], from: 32) == [0x76, 0x63, 0x70] && DDC.piece(piece, from: 0) == nil && DDC.piece(Array(piece.dropLast()), from: 32) == nil)
+        piece[5] = 0x77
+        #expect(DDC.piece(piece, from: 32) == nil && DDC.piece([], from: 0) == nil && DDC.piece([0x6E, 0x80, 0xE3, 0, 0, 0], from: 0) == nil)
+        #expect(DDC.inputs(in: "(prot(monitor)cmds(01 60)vcp(02 04 10 14(05 08) 60(0F 11 12) 62 D6(01 04))mccs_ver(2.1))") == [0x0F, 0x11, 0x12])
+        #expect(DDC.inputs(in: "(vcp(10 60(110F) 62))") == [0x11, 0x0F] && DDC.inputs(in: "(vcp(10 160(11 12)))").isEmpty && DDC.inputs(in: "").isEmpty)
+        #expect(DDC.inputs(in: "(vcp(60( 11 99 1B)))") == [0x11, 0x1B])
+        var now: [UInt8] = [0x6E, 0x88, 0x02, 0, 0x60, 0, 0, 3, 0, 0x11]
+        now.append(now.reduce(0x50, ^))
+        #expect(DDC.input(now) == 0x11 && DDC.input(Array(now.dropLast())) == nil)
+    }
+
     @Test func whichMonitorIsWhich() {
         var edid = [UInt8](repeating: 0, count: 128)
         edid.replaceSubrange(0..<16, with: [0, 255, 255, 255, 255, 255, 255, 0, 0x4C, 0x2D, 0x99, 0x0F, 1, 2, 0, 0])

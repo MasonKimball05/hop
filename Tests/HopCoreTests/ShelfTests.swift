@@ -14,6 +14,7 @@ import Testing
         #expect(Shelf.drops(count: 1, canConvert: true, canAsk: true) == [.keep, .convert, .ask])
         #expect(Shelf.drops(count: 1, canConvert: false, canAsk: true) == [.keep, .ask])
         #expect(Shelf.drops(count: 3, canConvert: true, canAsk: true) == [.keep])
+        #expect(Shelf.drops(count: 1, canConvert: false, canAsk: true, canSend: true) == [.keep, .ask, .send] && Shelf.drops(count: 3, canConvert: true, canAsk: true, canSend: true) == [.keep, .send])
         #expect(Shelf.drops(count: 0, canConvert: true, canAsk: true).isEmpty)
         #expect(Shelf.place(at: 0, width: 300, count: 3) == 0 && Shelf.place(at: 150, width: 300, count: 3) == 1 && Shelf.place(at: 300, width: 300, count: 3) == 2)
         #expect(Shelf.place(at: -1, width: 300, count: 3) == nil && Shelf.place(at: 5, width: 300, count: 0) == nil)

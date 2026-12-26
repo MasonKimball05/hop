@@ -176,4 +176,75 @@ import Testing
     @Test func saysHowLong() {
         #expect(MiniPC.length(59) == "0 min" && MiniPC.length(3600) == "1 h" && MiniPC.length(18_720) == "5 h 12 min" && MiniPC.length(47 * 3600) == "47 h")
     }
+
+    @Test func sendsFilesByNameOnly() throws {
+        let name = "it\u{2019}s; rm $(x) '1'.txt", arguments = try #require(MiniPC.arguments(sendingFile: name, size: 5, to: "me@box"))
+        #expect(!arguments.last!.contains("rm $") && arguments.last!.hasSuffix(" 5"))
+        #expect(!MiniPC.taking.contains("'"))
+        #expect(MiniPC.arguments(sendingFile: "a/b", size: 1, to: "me@box") == nil && MiniPC.arguments(sendingFile: String(repeating: "\u{2019}", count: 90), size: 1, to: "me@box") == nil)
+    }
+
+    /// What runs there, run here in a folder of its own.
+    @Test func takesAFileWhole() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        func take(_ name: String, _ text: String, size: Int) throws -> Int32 {
+            let process = Process(), typed = Pipe()
+            process.executableURL = URL(filePath: "/usr/bin/python3")
+            process.arguments = ["-c", MiniPC.taking, name.utf8.map { String(format: "%02x", $0) }.joined(), String(size)]
+            process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+            (process.standardInput, process.standardOutput, process.standardError) = (typed, Pipe(), Pipe())
+            try process.run()
+            try typed.fileHandleForWriting.write(contentsOf: Data(text.utf8))
+            try typed.fileHandleForWriting.close()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        #expect(try take("a.txt", "one", size: 3) == 0 && take("a.txt", "two", size: 3) == 0 && take("../.b", "x", size: 1) == 0)
+        #expect(try take("half.txt", "on", size: 3) != 0)
+        let folder = home.appendingPathComponent("Downloads")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["a 2.txt", "a.txt", "b"])
+        #expect(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8) == "one")
+    }
+
+    @Test func logsBackupsAndCommands() throws {
+        let zone = try #require(TimeZone(identifier: "UTC"))
+        #expect(MiniPC.log(#"[{"seq":1,"time":"2026-12-26T03:30:00.123456789Z","stream":"out","text":"hello"},{"seq":2,"time":"2026-12-26T03:30:01Z","stream":"err","text":"oh"}]"#, timeZone: zone) == "03:30:00  hello\n03:30:01  oh")
+        #expect(MiniPC.log("null") == "" && MiniPC.log("<html>") == nil)
+        #expect(MiniPC.arguments(logOf: "web-1.x", on: "me@box")?.last?.contains("/api/apps/web-1.x/logs") == true)
+        #expect(["", "../x", "a b", "a;b", "-a"].allSatisfy { MiniPC.arguments(logOf: $0, on: "me@box") == nil })
+        #expect(MiniPC.arguments(running: "0123456789ab", savedOn: "me@box")?.last?.hasSuffix("hop run 0123456789ab") == true)
+        #expect(["", "echo hi", "0123456789AB", "0123456789a;"].allSatisfy { MiniPC.arguments(running: $0, savedOn: "me@box") == nil })
+
+        let apps = #"{"apps":[{"name":"a","title":"A","state":"running","restarts":0}],"extra":{"backups":{"apps":{"a":{"last_good":"2026-12-26T03:30:00.5-06:00","error":"disk full"},"b":{"last_good":"0001-01-01T00:00:00Z"}}}}}"#
+        func pc(_ hop: String) throws -> MiniPC {
+            let commands = #"[{"id":"0123456789ab","name":"b","text":"true"},{"id":"ffffffffffff","name":"A","text":"x"},{"id":"rm -rf","name":"c","text":"x"}]"#
+            let parts = "@@homebase\n\(apps)\n@@hop\nVERSION = \"\(hop)\"\n@@commands\n\(commands)\n@@end"
+            return try #require(MiniPC(answer: Self.answer.replacing("@@end", with: parts)))
+        }
+        let new = try pc("1.10.0")
+        #expect(new.homebase.map(\.name) == ["a"] && new.backups["a"]?.words() == "Backup failed: disk full" && new.backups["b"]?.words() == "Not backed up yet")
+        #expect(new.hop == "1.10.0" && new.commands.map(\.name) == ["A", "b"])
+        // The Hop before that would open its window instead.
+        #expect(try pc("1.9.0").commands.isEmpty)
+        let now = Date.now
+        #expect([600, 5 * 3600, 72 * 3600].map { MiniPC.Backup(lastGood: now - $0, problem: nil).words(now: now) } == ["Backed up just now", "Backed up 5 h ago", "Backed up 3 days ago"])
+    }
+
+    @Test func saysWhenItsGone() throws {
+        var news = MiniPCNews()
+        let pc = try #require(MiniPC(answer: Self.answer)), start = Date.now
+        // It never answered: not set up yet, maybe.
+        #expect(news.missed(now: start) == nil && news.missed(now: start + 600) == nil)
+        _ = news.look(at: pc)
+        #expect(news.missed(now: start) == nil && news.isUnsure && news.missed(now: start + 5) == nil)
+        #expect(news.missed(now: start + 60)?.text == "minipc went offline" && news.missed(now: start + 400) == nil && !news.isUnsure)
+        #expect(news.look(at: pc).first?.text == "minipc is back" && news.look(at: pc).isEmpty)
+        // Asleep in between, or one that failed by itself: nothing to say.
+        _ = news.missed(now: start)
+        news.forgive()
+        #expect(news.missed(now: start + 600) == nil)
+        #expect(!news.look(at: pc).contains { $0.id == "back" })
+    }
 }

@@ -54,6 +54,8 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
         "island.githubDismissed", "displays.levels",
         // Where Hop signs in with your key: that's for you to type, not for a file to say.
         "island.miniPC",
+        // Nor may one send what you copy to another computer.
+        "clipboard.shared",
     ]
     static let excludedPrefixes = ["NS", "Apple", "com.apple.", "WebKit", "MSApp"]
 

@@ -44,6 +44,12 @@ struct LightHardware: Sendable {
     /// Those there are here.
     var switches: @Sendable () async -> [LightSwitch: Bool] = { [:] }
     var turn: @Sendable (LightSwitch, Bool) async -> Bool = { _, _ in false }
+    /// The sizes a display can be, and changing it.
+    var modes: @Sendable (UInt32) async -> (now: DisplayMode, all: [DisplayMode])? = { _ in nil }
+    var use: @Sendable (_ mode: DisplayMode, _ display: UInt32, _ isKept: Bool) async -> Bool = { _, _, _ in false }
+    /// A monitor's inputs and the one it shows, which takes it a second or two to say.
+    var inputs: @Sendable (UInt32) async -> (now: UInt8?, all: [UInt8]) = { _ in (nil, []) }
+    var show: @Sendable (_ input: UInt8, _ display: UInt32) async -> Bool = { _, _ in false }
 
     static let real: LightHardware = {
         let lights = RealLights()
@@ -52,7 +58,27 @@ struct LightHardware: Sendable {
                              read: { id in await lights.run { $0.read(id) } },
                              write: { id, value in await lights.run { $0.write(id, value) } },
                              switches: { await lights.run { $0.switches() } },
-                             turn: { which, isOn in await lights.run { $0.turn(which, isOn) } })
+                             turn: { which, isOn in await lights.run { $0.turn(which, isOn) } },
+                             modes: { DisplayModes.find($0) },
+                             use: { DisplayModes.use($0, on: $1, isKept: $2) },
+                             inputs: { id in
+                                 // A piece at a time, so a slider being dragged gets its turn in between.
+                                 var text: [UInt8] = [], tries = 0
+                                 while text.count < 4096, tries < 4 {
+                                     guard let piece = await lights.run({ [from = text.count] in $0.piece(id, from: from) }) else {
+                                         tries += 1
+                                         try? await Task.sleep(for: .milliseconds(60))
+                                         continue
+                                     }
+                                     tries = 0
+                                     let letters = piece.prefix { $0 != 0 }
+                                     text += letters
+                                     if letters.count < piece.count || piece.isEmpty { break }
+                                 }
+                                 let all = DDC.inputs(in: String(decoding: text, as: UTF8.self))
+                                 return all.count > 1 ? (await lights.run { $0.input(id) }, all) : (nil, [])
+                             },
+                             show: { input, id in await lights.run { $0.show(input, on: id) } })
     }()
 }
 
@@ -204,6 +230,33 @@ private final class RealLights: @unchecked Sendable {
             usleep(50_000)
         }
         return nil
+    }
+
+    // MARK: A monitor's inputs
+
+    private func exchange(_ service: CFTypeRef, _ question: [UInt8], _ length: Int) -> [UInt8]? {
+        guard let readI2C, let writeI2C else { return nil }
+        var question = question, answer = [UInt8](repeating: 0, count: length)
+        guard writeI2C(service, DDC.address, DDC.offset, &question, UInt32(question.count)) == kIOReturnSuccess else { return nil }
+        usleep(60_000)
+        return readI2C(service, DDC.address, DDC.offset, &answer, UInt32(answer.count)) == kIOReturnSuccess ? answer : nil
+    }
+
+    /// 32 letters of what it says it can do, from `offset` on.
+    func piece(_ display: UInt32, from offset: Int) -> [UInt8]? {
+        guard let service = monitors[display]?.service else { return nil }
+        return exchange(service, DDC.capabilities(from: offset), DDC.pieceLength).flatMap { DDC.piece($0, from: offset) }
+    }
+
+    func input(_ display: UInt32) -> UInt8? {
+        guard let service = monitors[display]?.service else { return nil }
+        return exchange(service, DDC.question(DDC.input), DDC.answerLength).flatMap(DDC.input)
+    }
+
+    func show(_ input: UInt8, on display: UInt32) -> Bool {
+        guard let writeI2C, let service = monitors[display]?.service else { return false }
+        var change = DDC.change(DDC.input, to: Int(input))
+        return writeI2C(service, DDC.address, DDC.offset, &change, UInt32(change.count)) == kIOReturnSuccess
     }
 
     // MARK: Reading and changing

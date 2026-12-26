@@ -6,7 +6,7 @@ import SwiftUI
 /// something there only when you pick it, and asks before it stops anything.
 struct IslandMiniPC: View {
     enum Tab: String, CaseIterable {
-        case processes = "Processes", services = "Services", containers = "Containers", homebase = "homebase"
+        case processes = "Processes", services = "Services", containers = "Containers", homebase = "homebase", commands = "Commands"
     }
 
     let model: IslandModel
@@ -15,6 +15,9 @@ struct IslandMiniPC: View {
     private struct Picked: Equatable { let kind: MiniPC.Kind, name: String, title: String, change: MiniPC.Change }
     @State private var asking: Picked?
     @State private var going: Picked?
+    /// A log, or what a command said, in place of the list.
+    private struct Reading: Equatable { let title: String; var text: String?; var isDone = true }
+    @State private var reading: Reading?
     @State private var tab = Tab.processes
     @Environment(\.theme) private var theme
 
@@ -28,9 +31,11 @@ struct IslandMiniPC: View {
             if let pc = watcher.pc {
                 heading(pc)
                 numbers(pc)
-                HStack(spacing: 8) { ForEach(Tab.allCases.filter { $0 != .homebase || !pc.homebase.isEmpty || tab == .homebase }, id: \.self) { pick($0, pc) } }
-                ScrollView(showsIndicators: false) { list(pc) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let reading { read(reading) } else {
+                    HStack(spacing: 6) { ForEach(tabs(pc), id: \.self) { pick($0, pc) } }
+                    ScrollView(showsIndicators: false) { list(pc) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 Spacer(minLength: 0)
                 nothing
@@ -44,6 +49,51 @@ struct IslandMiniPC: View {
     }
 
     // MARK: What it says
+
+    private func tabs(_ pc: MiniPC) -> [Tab] {
+        Tab.allCases.filter { $0 == tab || ($0 != .homebase || !pc.homebase.isEmpty) && ($0 != .commands || !pc.commands.isEmpty) }
+    }
+
+    private func read(_ reading: Reading) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                small("Back") { self.reading = nil }
+                Text(reading.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                if !reading.isDone { Text("It didn\u{2019}t work").font(.system(size: 11)).foregroundStyle(.orange) }
+                Spacer(minLength: 8)
+                if let text = reading.text {
+                    small("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        Toast.show("Copied", symbol: "doc.on.doc")
+                    }
+                }
+            }
+            .frame(height: 26)
+            ScrollView {
+                if let text = reading.text {
+                    // The end is what's new, and enough of it to see what went wrong.
+                    Text(text.split(separator: "\n", omittingEmptySubsequences: false).suffix(400).joined(separator: "\n")).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40) }
+            }
+            .defaultScrollAnchor(reading.text == nil ? .top : .bottom)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Waits for what there is to read; you can go back meanwhile.
+    private func open(_ title: String, _ find: @escaping @Sendable (String) async -> (text: String, isDone: Bool)) {
+        guard let address = watcher.address else { return }
+        let waiting = Reading(title: title)
+        reading = waiting
+        Task {
+            let found = await find(address)
+            if reading == waiting { reading = Reading(title: title, text: found.text, isDone: found.isDone) }
+            else { Toast.show(found.isDone ? "\(title) is done" : "\(title) didn\u{2019}t work", symbol: found.isDone ? "checkmark.circle.fill" : "exclamationmark.triangle") }
+        }
+    }
 
     private func heading(_ pc: MiniPC) -> some View {
         HStack(spacing: 8) {
@@ -118,6 +168,11 @@ struct IslandMiniPC: View {
                 }
                 if pc.services.isEmpty { none("It didn\u{2019}t say which services it has") }
             case .homebase: homebase(pc)
+            case .commands:
+                ForEach(pc.commands) { command in
+                    row(command.name, command.text.replacing("\n", with: " "), color: nil, more: ("play.fill", "Run \(command.name)", { open(command.name) { await MiniPCWatcher.run(command, on: $0) } })) {}
+                }
+                if pc.commands.isEmpty { none("Save some in Hop on your mini PC, under Commands") }
             case .containers:
                 ForEach(pc.containers) { container in
                     row(container.name, container.image, color: container.isRunning ? .green : .gray, change: (.container, container.name, container.canStop)) { Text(container.status) }
@@ -131,8 +186,9 @@ struct IslandMiniPC: View {
 
     @ViewBuilder private func homebase(_ pc: MiniPC) -> some View {
         ForEach(pc.homebase) { app in
-            row(app.displayName, app.message ?? "", color: app.isRunning ? .green : ["crashed", "backoff"].contains(app.state) ? .orange : .gray,
-                change: app.state == "external" ? nil : (.homebase, app.name, app.canStop)) { Text(app.state.capitalized) }
+            row(app.displayName, [app.message, pc.backups[app.name]?.words()].compactMap { $0.flatMap { $0.isEmpty ? nil : $0 } }.joined(separator: " \u{00B7} "), color: app.isRunning ? .green : ["crashed", "backoff"].contains(app.state) ? .orange : .gray,
+                change: app.state == "external" ? nil : (.homebase, app.name, app.canStop),
+                more: app.state == "external" ? nil : ("text.alignleft", "Log of \(app.displayName)", { open("\(app.displayName) Log") { await MiniPCWatcher.log(of: app.name, on: $0) } })) { Text(app.state.capitalized) }
         }
         if pc.homebase.isEmpty { none("homebase isn\u{2019}t answering") }
     }
@@ -143,7 +199,7 @@ struct IslandMiniPC: View {
         Text(text).font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 34)
     }
 
-    private func row(_ name: String, _ detail: String, color: Color?, change: (kind: MiniPC.Kind, name: String, canStop: Bool)? = nil, @ViewBuilder _ value: () -> some View) -> some View {
+    private func row(_ name: String, _ detail: String, color: Color?, change: (kind: MiniPC.Kind, name: String, canStop: Bool)? = nil, more: (symbol: String, title: String, act: () -> Void)? = nil, @ViewBuilder _ value: () -> some View) -> some View {
         let isAsking = change.map { asking?.kind == $0.kind && asking?.name == $0.name } ?? false
         return HStack(spacing: 8) {
             if let color { Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true) }
@@ -157,6 +213,7 @@ struct IslandMiniPC: View {
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 HStack(spacing: 4) { value() }.font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                if let more { icon(more.symbol, more.title, more.act) }
                 if let change {
                     if going?.kind == change.kind, going?.name == change.name { ProgressView().controlSize(.mini) }
                     else if change.canStop {
@@ -171,7 +228,7 @@ struct IslandMiniPC: View {
         .font(.system(size: 12)).lineLimit(1)
         .padding(.horizontal, 10).frame(height: 26)
         .background(.white.opacity(isAsking ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .accessibilityElement(children: change == nil ? .combine : .contain)
+        .accessibilityElement(children: change == nil && more == nil ? .combine : .contain)
     }
 
     private func icon(_ symbol: String, _ title: String, _ act: @escaping () -> Void) -> some View {
@@ -235,6 +292,16 @@ struct IslandMiniPC: View {
         }
     }
 
+    private func pickFiles() {
+        model.close()
+        let panel = NSOpenPanel()
+        (panel.allowsMultipleSelection, panel.canChooseDirectories) = (true, false)
+        panel.message = "They go into Downloads on your mini PC."
+        panel.prompt = "Send"
+        NSApp.activate()
+        if panel.runModal() == .OK { MiniPCWatcher.sendAndSay(panel.urls) }
+    }
+
     @ViewBuilder private var buttons: some View {
         if let address = watcher.address {
             IslandButton(title: "Open SSH Session") {
@@ -243,6 +310,7 @@ struct IslandMiniPC: View {
             }
             if watcher.trouble == nil, watcher.pc != nil {
                 IslandButton(title: "Send Clipboard") { send(to: address) }
+                IslandButton(title: "Send Files\u{2026}") { pickFiles() }
             }
             if watcher.trouble == .refused {
                 IslandButton(title: "Copy Key Command") {

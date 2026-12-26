@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var askPanel: AskPanel!
     private var hotKeys: [ShortcutAction: HotKey] = [:]
     private let displays = DisplayControl()
+    private let brightnessKeys = BrightnessKeys(), displayTrial = DisplayTrialPanel()
     /// Shortcuts given to results (⌘K ▸ Set Shortcut…), by result key.
     private var resultHotKeys: [String: HotKey] = [:]
     private var keyMonitor: Any?
@@ -75,7 +76,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return used ? nil : event
         }
 
-        clipboard = ClipboardMonitor { [weak self] text in self?.model.addClip(text) }
+        clipboard = ClipboardMonitor { [weak self] text in
+            self?.model.addClip(text)
+            ClipboardShare.shared.send(text)
+        }
+        clipboard.onWrite = { ClipboardShare.shared.send($0) }
+        ClipboardShare.shared.received = { [weak self] text in
+            self?.clipboard.write(text, isFromElsewhere: true)
+            self?.model.addClip(text)
+        }
         model.hide = { [weak self] in self?.hidePanel() }
         model.recordingKeys = { [weak self] recording in
             if recording { self?.pauseAllShortcuts() } else { self?.settings.taken = self?.registerShortcuts() ?? [] }
@@ -320,13 +329,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         island.model.desk = desk
         displays.toggleDark = { [weak self] in self?.use(.darkMode) }
         displays.changed = { [weak self] in self?.syncIsland() }
+        displays.asks = { [weak self] trial in
+            guard let self, let trial else { self?.displayTrial.hide(); return }
+            // The screens take a moment to settle at their new sizes.
+            Task {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard self.displays.trial == trial else { return }
+                let what = trial.new.size == trial.old.size ? trial.new.speed : trial.new.size
+                self.displayTrial.show(what, seconds: Int(self.displays.trialLength) - 1, keep: { Task { await self.displays.keep() } }, back: { Task { await self.displays.goBack() } })
+            }
+        }
+        brightnessKeys.press = { [weak self] display, step in
+            guard let light = self?.displays.step(display, by: step), let value = light.value else { return false }
+            Toast.show("\(light.name): \(Int((value * 100).rounded()))%", symbol: "sun.max")
+            return true
+        }
         island.model.displays = displays
         island.model.github = github
         island.model.miniPC = miniPC
         miniPC.news = { [weak self] problems in
             for one in problems { self?.notifications.add(.miniPC, one.text, thread: one.id) { [weak self] in _ = self?.island.toggle(.miniPC) } }
             guard let self, self.island.panel != nil, let first = problems.first else { return }
-            Toast.show(first.text + (problems.count > 1 ? ", and \(problems.count - 1) more" : ""), symbol: "exclamationmark.triangle",
+            Toast.show(first.text + (problems.count > 1 ? ", and \(problems.count - 1) more" : ""), symbol: first.id == "back" ? "checkmark.circle.fill" : "exclamationmark.triangle",
                        action: .init(title: "Show", symbol: IslandTool.miniPC.symbol) { [weak self] in _ = self?.island.toggle(.miniPC) })
         }
         island.model.notifications = notifications
@@ -346,13 +370,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Toast.show("\(percent)% battery left", symbol: "battery.25percent",
                        action: .init(title: "Show", symbol: "battery.25percent") { [weak self] in _ = self?.island.toggle(.battery) })
         }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         settings.islandChanged = { [weak self] in self?.updateIsland() }
         updateIsland()
         syncIsland()
     }
 
-    @objc private func screensChanged() { if island.screensChanged() { updateIsland() } }
+    @objc private func woke() { miniPC.woke() }
+
+    @objc private func screensChanged() { if BrightnessKeys.isOn { Task { await displays.getReady(again: true) } };  if island.screensChanged() { updateIsland() } }
 
     private func updateIsland() {
         island.model.tools = IslandTool.chosen()
@@ -365,6 +392,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         media.update(MediaController.isOn && island.panel != nil)
         batteryWatcher.update(BatteryWatcher.isOn && island.panel != nil)
         miniPC.update(MiniPCWatcher.tellsNews && island.panel != nil)
+        ClipboardShare.shared.update(UserDefaults.standard.bool(forKey: ClipboardShare.key) ? MiniPCWatcher.address : nil)
+        brightnessKeys.update(BrightnessKeys.isOn)
+        if BrightnessKeys.isOn { Task { await displays.getReady() } }
     }
 
     /// Gives the island what's going on now.
@@ -392,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             island.say("Kept \(files.count == 1 ? "\u{201C}\(file.lastPathComponent.prefix(50))\u{201D}" : "\(files.count) files")", symbol: "tray.full.fill",
                        action: .init(title: "Show", symbol: "tray.full") { [weak self] in _ = self?.island.toggle(.shelf) })
         case .convert: model.showAgain(.convert(file))
+        case .send: MiniPCWatcher.sendAndSay(files)
         case .ask: model.askAboutFile(file)
         }
     }

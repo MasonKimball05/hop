@@ -59,4 +59,72 @@ import Testing
     }
 
     @Test func aFileCantSayWhereToSignIn() { #expect(!SettingsBackup.keeps(MiniPCWatcher.addressKey)) }
+
+    @Test func handsAToolAFile() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("from a file".utf8).write(to: file)
+        #expect(await Shell.output("/bin/cat", [], inputFile: file, timeout: 10).text == "from a file")
+        #expect(await Shell.output("/bin/cat", [], inputFile: file.appendingPathExtension("no"), timeout: 10).status != 0)
+        // Nothing is sent for one that isn't a file.
+        #expect(await MiniPCWatcher.send([FileManager.default.temporaryDirectory], to: "nobody@nowhere.invalid")?.contains("Only files") == true)
+    }
+
+    @Test func aKeyProblemOrNoNetworkIsntOffline() async {
+        let stand = Stand(), watcher = MiniPCWatcher(address: { "me@box" }, ask: { _ in (0, stand.says) })
+        var told: [String] = []
+        watcher.news = { told += $0.map(\.text) }
+        watcher.tells = { true }
+        watcher.isOnline = { false }
+        stand.says = answer("box")
+        await watcher.look()
+        stand.says = "ssh: connect to host box port 22: Operation timed out"
+        for _ in 0..<3 { await watcher.look() }
+        #expect(told.isEmpty)
+    }
+
+    // MARK: One clipboard, with a stand-in for ssh
+
+    private func share(_ script: String) -> ClipboardShare { ClipboardShare { _ in ("/bin/sh", ["-c", script]) } }
+    private func wait(_ until: () -> Bool) async throws {
+        for _ in 0..<500 { if until() { return }; try await Task.sleep(for: .milliseconds(10)) }
+        Issue.record("It took too long")
+    }
+
+    @Test func whatIsCopiedGoesBothWays() async throws {
+        // Says back what it's sent.
+        let share = share("echo @@ready; echo nonsense; exec cat")
+        var got: [String] = []
+        share.received = { got.append($0) }
+        share.send("too early")
+        share.update("me@box")
+        try await wait { share.state == .on }
+        share.send("one\ntwo \u{2019}")
+        share.send("  ")
+        share.send(String(repeating: "a", count: 100_001))
+        share.send(String(repeating: "b", count: 100_000))
+        try await wait { got.count == 2 }
+        #expect(got.first == "one\ntwo \u{2019}" && got.last?.count == 100_000)
+        share.update(nil)
+        #expect(share.state == .off)
+        share.send("off")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(got.count == 2 && share.state == .off)
+    }
+
+    @Test func connectsAgainAndSaysWhatsMissing() async throws {
+        let old = share("exit 44")
+        old.update("me@box")
+        try await wait { old.state == .needsHop }
+        old.update(nil)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        // Fails the first time.
+        let share = share("[ -e '\(file.path)' ] || { touch '\(file.path)'; exit 255; }; echo @@ready; exec cat")
+        share.retry = 0.05
+        share.update("me@box")
+        try await wait { share.state == .on }
+        share.update(nil)
+        #expect(!SettingsBackup.keeps(ClipboardShare.key))
+    }
 }

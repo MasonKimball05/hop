@@ -4,7 +4,7 @@ import Foundation
 /// cable. Only the messages; sending them is `LightHardware`'s.
 public enum DDC {
     public static let address: UInt32 = 0x37, offset: UInt32 = 0x51
-    public static let brightness: UInt8 = 0x10, contrast: UInt8 = 0x12, volume: UInt8 = 0x62
+    public static let brightness: UInt8 = 0x10, contrast: UInt8 = 0x12, volume: UInt8 = 0x62, input: UInt8 = 0x60
     public static let answerLength = 11
 
     /// Changes nothing: the monitor gets an answer ready.
@@ -27,6 +27,55 @@ public enum DDC {
     /// It answered that it doesn't have this setting, so there's no use asking again.
     public static func refuses(_ bytes: [UInt8], _ code: UInt8) -> Bool {
         bytes.count == answerLength && bytes[2] == 0x02 && bytes[3] != 0 && bytes[4] == code && bytes.dropLast().reduce(0x50, ^) == bytes[10]
+    }
+
+    // MARK: Which inputs it has
+
+    /// What it's showing: a number for each kind of input, and the most it can be means nothing.
+    public static func input(_ bytes: [UInt8]) -> UInt8? {
+        guard bytes.count == answerLength, bytes[1] == 0x88, bytes[2] == 0x02, bytes[3] == 0, bytes[4] == input, bytes.dropLast().reduce(0x50, ^) == bytes[10], bytes[9] != 0 else { return nil }
+        return bytes[9]
+    }
+
+    /// Asks for a piece of the text that says all it can do, from `offset` on.
+    public static func capabilities(from offset: Int) -> [UInt8] {
+        let offset = UInt16(clamping: offset)
+        return checked([0x83, 0xF3, UInt8(offset >> 8), UInt8(offset & 0xFF)])
+    }
+
+    public static let pieceLength = 38
+
+    /// That piece, empty at the end. Nil if it's garbled or another one.
+    public static func piece(_ bytes: [UInt8], from offset: Int) -> [UInt8]? {
+        guard bytes.count >= 6, bytes[1] & 0x80 != 0, bytes[2] == 0xE3 else { return nil }
+        let length = Int(bytes[1] & 0x7F), end = 2 + length
+        guard length >= 3, bytes.count > end, Int(bytes[3]) << 8 | Int(bytes[4]) == offset, bytes[..<end].reduce(0x50, ^) == bytes[end] else { return nil }
+        return Array(bytes[5..<end])
+    }
+
+    /// From "(prot(monitor)…vcp(02 10 12 60(0F 11 12) …)…)": the ones after 60.
+    public static func inputs(in text: String) -> [UInt8] {
+        guard let vcp = text.range(of: "vcp", options: .caseInsensitive), let found = text[vcp.upperBound...].firstMatch(of: /(?:^|[\s(])60\s*\(([0-9A-Fa-f\s]*)\)/) else { return [] }
+        let codes = found.1.split(whereSeparator: \.isWhitespace)
+        // Some leave out the spaces.
+        let all = codes.count == 1 && codes[0].count > 2 ? stride(from: 0, to: codes[0].count - 1, by: 2).map { codes[0].dropFirst($0).prefix(2) } : codes
+        return all.compactMap { UInt8($0, radix: 16) }.filter { name(ofInput: $0) != nil }
+    }
+
+    /// Those with a name everyone gives them; a number would help no one.
+    public static func name(ofInput code: UInt8) -> String? {
+        switch code {
+        case 0x01: "VGA 1"
+        case 0x02: "VGA 2"
+        case 0x03: "DVI 1"
+        case 0x04: "DVI 2"
+        case 0x0F: "DisplayPort 1"
+        case 0x10: "DisplayPort 2"
+        case 0x11: "HDMI 1"
+        case 0x12: "HDMI 2"
+        case 0x1B: "USB-C"
+        default: nil
+        }
     }
 
     private static func checked(_ bytes: [UInt8]) -> [UInt8] { bytes + [bytes.reduce(0x6E ^ 0x51, ^)] }

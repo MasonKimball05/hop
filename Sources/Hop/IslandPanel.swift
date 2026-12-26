@@ -335,7 +335,8 @@ final class IslandController {
         var isFolder: ObjCBool = false
         FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder)
         model.drop = .init(files: files, places: Shelf.drops(count: files.count, canConvert: !isFolder.boolValue && FileConversion.kind(of: file) != nil,
-                                                              canAsk: !isFolder.boolValue && FileAttachment.canRead(file)), isNear: isNear)
+                                                              canAsk: !isFolder.boolValue && FileAttachment.canRead(file),
+                                                              canSend: MiniPCWatcher.address != nil && !files.contains(where: \.hasDirectoryPath)), isNear: isNear)
         restage()
         // The pointer can't be followed the usual way during a drag, and nothing says when
         // one ends somewhere else.

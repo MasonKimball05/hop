@@ -21,6 +21,37 @@ Bullets can wrap onto more lines, and have **bold** and `code` in them.
 A version needs only the short list; the sections are for See Details.
 -->
 
+## 1.10.0
+
+- Mini PC: send it files, read its apps’ logs, run commands you saved there, and hear when it goes offline
+- One clipboard on your Mac and mini PC, if you turn it on
+- Displays: brightness keys for your monitor, resolution and refresh rate, and switching its input
+- Hop for Ubuntu updates in one click and starts again by itself, and keeps commands, snippets and what you copy
+
+### Mini PC
+
+- New: Drop files on the island and choose To Mini PC, or press Send Files… on its page. They land in Downloads there, whole, and never replace a file with the same name
+- New: Hop says when your mini PC goes offline, and when it’s back. Not when it’s this Mac that lost its network or was asleep
+- New: homebase’s apps show when they were last backed up, and Hop says when a backup fails
+- New: Read what one of homebase’s apps has said lately, to see why it crashed
+- New: Run the commands you saved in Hop on the mini PC, and read what they said. This Mac only ever sends which one to run
+- New: Shared Clipboard: text you copy on this Mac can be pasted on the mini PC, and the other way. Off until you turn it on in Settings ▸ Island. It goes over your SSH connection, and leaves out what password managers mark as private
+
+### Displays
+
+- New: The brightness keys can change the monitor the pointer is on. Turn it on in Settings ▸ Island; macOS asks for Accessibility
+- New: Change a display’s resolution and refresh rate, from the button beside its slider. It goes back by itself after 15 seconds unless you keep it
+- New: Switch a monitor to another input, for monitors that say which they have. Hop asks first, as only the monitor’s own buttons bring it back
+
+### Hop for Ubuntu
+
+- New: Update installs a new version in one click. Ubuntu’s own window asks for your password, with no terminal
+- New: Hop starts again by itself once it’s updated, however that was done
+- New: Commands: save the ones you run often, and run them with a click here or from your Mac
+- New: Snippets: text to copy, with the date, the time or what you copied filled in
+- New: Clipboard: the last 50 texts you copied, once you turn it on. Kept only until Hop quits, without what password managers mark as private
+- New: The log of each of homebase’s apps, when it was last backed up, and a notification when a backup fails
+
 ## 1.9.0
 
 - Mini PC, in System: how a Linux computer on your network is doing, and what’s running on it
