@@ -240,6 +240,9 @@ import Testing
         ("0.8.0", "0.7.0", true), ("0.10.0", "0.9.2", true), ("1.0", "0.9.9", true),
         ("0.7.0", "0.7.0", false), ("1.0", "1.0.0", false), ("0.6.0", "0.7.0", false),
         ("0.7.1", "0.7.0-dev", true), ("0.7.0", "0.7.0-dev", false),
+        // The numbers from 2027 on: year, major, week, release in the week.
+        ("27.1.0.0", "1.9.0", true), ("27.1.1.0", "27.1.0.3", true), ("27.1.10.0", "27.1.9.2", true), ("28.1.0.0", "27.3.20.1", true),
+        ("27.1.0.0", "27.1.0.0", false), ("1.9.1", "27.1.0.0", false),
     ])
     func comparesVersions(_ version: String, _ current: String, _ newer: Bool) {
         #expect(Updates.isNewer(version, than: current) == newer)

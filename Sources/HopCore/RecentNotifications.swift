@@ -6,7 +6,7 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
     /// Where it came from: Hop's own say what they were about.
     public enum Source: Equatable, Sendable {
         case app(String)
-        case claudeCode, askClaude, github, download, focus, battery
+        case claudeCode, askClaude, github, download, focus, battery, miniPC
     }
 
     /// What more is known about one of Hop's own, for what can be done with it.
@@ -65,6 +65,7 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
         case .download: "Downloads"
         case .focus: "Focus"
         case .battery: "Battery"
+        case .miniPC: "Mini PC"
         }
     }
 
@@ -78,6 +79,7 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
         case .download: .download
         case .focus: .focus
         case .battery: .battery
+        case .miniPC: .miniPC
         }
     }
 
@@ -128,7 +130,7 @@ public struct NotificationRule: Hashable, Identifiable, Sendable {
     private static let appPrefix = "app:"
     public static func app(_ name: String) -> Self { Self(appPrefix + name) }
     public static let claudeCode = Self("claudeCode"), finished = Self("claudeCode.finished"), needsYou = Self("claudeCode.needsYou")
-    public static let askClaude = Self("askClaude"), github = Self("github"), download = Self("download"), focus = Self("focus"), battery = Self("battery")
+    public static let askClaude = Self("askClaude"), github = Self("github"), download = Self("download"), focus = Self("focus"), battery = Self("battery"), miniPC = Self("miniPC")
     public static func githubKind(_ kind: GitHubActivity.News.Kind) -> Self {
         switch kind {
         case .failed: Self("github.failed")
@@ -141,7 +143,7 @@ public struct NotificationRule: Hashable, Identifiable, Sendable {
     private static let names = [
         "claudeCode": "Claude Code", "claudeCode.finished": "Finished Sessions", "claudeCode.needsYou": "Sessions That Need You",
         "askClaude": "Ask Claude", "github": "GitHub", "github.failed": "Failed Checks", "github.asked": "Review Requests",
-        "github.released": "Releases", "github.passed": "Passed Checks", "download": "Downloads", "focus": "Focus", "battery": "Battery",
+        "github.released": "Releases", "github.passed": "Passed Checks", "download": "Downloads", "focus": "Focus", "battery": "Battery", "miniPC": "Mini PC",
     ]
 
     /// "Slack", "GitHub" or "Passed Checks"

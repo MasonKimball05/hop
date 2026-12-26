@@ -16,9 +16,45 @@ A new version goes at the top, the same as CFBundleShortVersionString in Resourc
   - Fixed: What went wrong before
 
 A section named like one of the island’s tools or a tab in Settings gets its symbol and a
-Settings button. Bullets can wrap onto more lines, and have **bold** and `code` in them.
+Settings button. From January 1, 2027 versions are year.major.week.release (README: Version numbers).
+Bullets can wrap onto more lines, and have **bold** and `code` in them.
 A version needs only the short list; the sections are for See Details.
 -->
+
+## 1.9.0
+
+- Mini PC, in System: how a Linux computer on your network is doing, and what’s running on it
+- Hop for Ubuntu: a Hop for the mini PC itself, with your apps, files and other devices, and what it’s running
+- From January 1, 2027, versions are numbered by year, like Eclipse’s: 27.1.0.0 comes after 1.9
+
+### System
+
+- New: Add your mini PC’s address in Settings ▸ Island for a page about it: how busy and warm it is, its memory and free space, and its processes, services and Docker containers, with any service that failed first
+- New: Open SSH Session goes to it in your terminal
+- New: Hop looks over SSH with this Mac’s key. It never asks for a password. When it can’t connect it says why, and what to do
+- New: Start, stop or restart your own services there, its containers, and the apps homebase runs on it. Hop asks before it stops or restarts anything, and leaves Ubuntu’s own services alone
+- New: Hop says when something’s wrong there: a service failed, a homebase app crashed, the disk is almost full, it’s running hot, or it needs a restart. It looks every five minutes, and you can turn that off in Settings ▸ Island
+- New: The page shows how many updates are waiting there, security ones first
+- New: Send Clipboard on that page gives what you copied to Hop on the mini PC. A link opens there; anything else waits to be copied
+
+### Version Numbers
+
+- Changed: From January 1, 2027, Hop’s versions are numbered the same way as Eclipse’s: year, major version, week, and release within the week. The first is 27.1.0.0. The week’s number goes up on Sundays, and only for weeks with a release. Updates work as before, and there’s nothing for you to do
+
+### Hop for Ubuntu
+
+- New: A `.deb` with each release, for Ubuntu 24.04 or later. Type to open an app or file, work out a sum, change units or search the web
+- New: A first page with the processor, memory and temperature over the last two minutes, free space, what’s playing, and the apps you use most, in Hop’s themes
+- New: Your other Tailscale devices: which are on, sending them files or what you copied, SSH, their screen with Remmina, and how good the connection is
+- New: Files your devices send go into Downloads as they come, with a notification
+- New: Notifications when a service or homebase app fails, the disk is almost full, it’s running hot, or it needs a restart, even with Hop’s window closed
+- New: How many updates are waiting and how many are for security; Ubuntu’s own updater installs them
+- New: Hop says when there’s a newer version, and downloads it when you choose to. Your password installs it, in a terminal
+- New: The apps homebase runs, to open, start, stop or restart
+- New: Eclipse’s tabs and Spaces: search them, go to one, close a tab, or open a link there. Private windows are never shown. Needs an Eclipse that shares its tabs with other apps
+- New: Volume, Dark Mode, Night Light, Do Not Disturb, Keep Awake, a focus timer, and restarting or shutting down
+- New: See this computer’s processes and quit one, and start, stop or restart its services and containers
+- New: Open it from anywhere with Ctrl+Alt+Space, once you turn that on in Hop, and have it ready from login
 
 ## 1.8.1
 

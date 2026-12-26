@@ -44,3 +44,36 @@ jobs:
           name: Hop-${{ github.sha }}
           path: Hop.zip
           retention-days: 14
+
+  linux:
+    name: Hop for Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: What it needs, and a display that isn't there
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 adwaita-icon-theme desktop-file-utils xvfb icnsutils dbus
+
+      - name: Build and install the package
+        run: |
+          icns2png -x -s 256x256 -o "$RUNNER_TEMP" Resources/Hop.icns
+          VERSION="$(sed -n '/CFBundleShortVersionString/{n;s/.*<string>\(.*\)<.*/\1/p;}' Resources/Info.plist)"
+          linux/build-deb.py "$VERSION" "$RUNNER_TEMP"/Hop_256x256*.png .
+          dpkg-deb --info hop-launcher_*.deb
+          sudo apt-get install -y ./hop-launcher_*.deb
+
+      - name: Test it, and go through its window
+        run: linux/check.sh "$PWD/pictures"
+
+      - name: Upload the package and pictures of it
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hop-Ubuntu-${{ github.sha }}
+          path: |
+            hop-launcher_*.deb
+            pictures
+          retention-days: 14

@@ -71,6 +71,7 @@ struct IslandNotifications: View {
         case .download: "arrow.down.circle.fill"
         case .focus: "timer"
         case .battery: "battery.25percent"
+        case .miniPC: IslandTool.miniPC.symbol
         }
     }
 

@@ -79,7 +79,7 @@ import Testing
 
     @Test func rulesAreReadBack() {
         let kinds: [GitHubActivity.News.Kind] = [.failed, .asked, .released, .passed]
-        let all: [NotificationRule] = [.app("Slack"), .claudeCode, .finished, .needsYou, .askClaude, .github, .download, .focus, .battery] + kinds.map(NotificationRule.githubKind)
+        let all: [NotificationRule] = [.app("Slack"), .claudeCode, .finished, .needsYou, .askClaude, .github, .download, .focus, .battery, .miniPC] + kinds.map(NotificationRule.githubKind)
         #expect(all.allSatisfy { NotificationRule(key: $0.key) == $0 } && Set(all).count == all.count)
         #expect(NotificationRule(key: "later") == nil && NotificationRule(key: "app:") == nil)
         #expect(NotificationRule.githubKind(.passed).fullName == "GitHub: Passed Checks" && NotificationRule.app("Acme, v2.0").fullName == "Acme, v2.0")

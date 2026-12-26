@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hop
+GenericName=Launcher
+Comment=Open apps and files, reach your other devices, and see what’s running
+Exec=hop
+Icon=com.masonkimball.Hop
+Terminal=false
+Categories=Utility;
+Keywords=launcher;search;calculator;files;devices;tailscale;processes;services;docker;timer;
+StartupNotify=true

@@ -52,6 +52,8 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
         "eclipseOpenedItems", "eclipseSeenChanges",
         "extensions.enabled", "claudePath", "integrationsHidden",
         "island.githubDismissed", "displays.levels",
+        // Where Hop signs in with your key: that's for you to type, not for a file to say.
+        "island.miniPC",
     ]
     static let excludedPrefixes = ["NS", "Apple", "com.apple.", "WebKit", "MSApp"]
 

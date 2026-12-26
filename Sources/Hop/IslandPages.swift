@@ -6,7 +6,7 @@ import SwiftUI
 enum IslandTool: String, CaseIterable, Identifiable {
     case timer, music
     case files, convert, download
-    case system, disks, network, battery
+    case system, disks, network, battery, miniPC
     case askClaude, claudeCode, github, notifications, dictate
     case screen, copyText, askArea, explain, menus, pickColor, windows
     case clipboard, snippets
@@ -16,7 +16,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
     var parent: IslandTool? {
         switch self {
         case .convert, .download: .files
-        case .disks, .network, .battery: .system
+        case .disks, .network, .battery, .miniPC: .system
         case .copyText, .askArea, .explain, .menus, .pickColor, .windows: .screen
         case .displays, .keepAwake, .darkMode, .microphone, .sleepDisplays, .lock: .controls
         default: nil
@@ -48,6 +48,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .disks: "Disks"
         case .network: "Network"
         case .battery: "Battery"
+        case .miniPC: "Mini PC"
         case .windows: "Move Window"
         case .displays: "Displays"
         case .keepAwake: "Keep Awake"
@@ -83,6 +84,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .disks: "internaldrive"
         case .network: "network"
         case .battery: "battery.75percent"
+        case .miniPC: "server.rack"
         case .windows: "rectangle.split.2x2"
         case .displays: "sun.max"
         case .keepAwake: "mug"
@@ -121,6 +123,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
         case .disks: .disks
         case .network: .network
         case .battery: .battery
+        case .miniPC: .miniPC
         case .windows: .windows
         case .displays: .displays
         case .keepAwake: .awake
@@ -172,6 +175,7 @@ enum IslandTool: String, CaseIterable, Identifiable {
     var isAvailable: Bool {
         switch self {
         case .battery: BatteryStats.isThere
+        case .miniPC: MiniPCWatcher.address != nil
         case .github: GitHubWatcher.isThere
         case .notifications: NotificationWatcher.isOn
         default: true
@@ -450,6 +454,17 @@ struct IslandSystem: View {
                 .modifier(Box())
                 .modifier(Leads(to: .network, model))
                 .gridCellColumns(3)
+            }
+            if model.tools.contains(.miniPC) {
+                HStack(spacing: 8) {
+                    Image(systemName: IslandTool.miniPC.symbol).foregroundStyle(.secondary)
+                    Text("Mini PC").fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .modifier(IslandBox(height: Island.sessionHeight))
+                .modifier(Leads(to: .miniPC, model))
+                .gridCellColumns(6)
             }
         }
         .task { await stats.watch() }

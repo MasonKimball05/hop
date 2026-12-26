@@ -11,7 +11,7 @@ public enum Island {
         return CGRect(x: left.maxX, y: screen.maxY - left.height, width: right.minX - left.maxX, height: left.height)
     }
 
-    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, githubItem, notifications, download, timer, system, disks, network, battery, windows, screen, controls, displays, awake }
+    public enum Page: Sendable { case home, menu, music, playlists, shelf, claude, github, githubItem, notifications, download, timer, system, disks, network, battery, windows, screen, controls, displays, awake, miniPC }
 
     public enum Stage: Equatable, Sendable {
         /// Just the notch.
@@ -39,7 +39,7 @@ public enum Island {
     public static let cardHeight = 56.0, cardGap = 8.0, searchHeight = 42.0, buttonsHeight = 70.0, dictationHeight = 60.0
     /// The All Tools page's tiles.
     public static let menuColumns = 4, tileHeight = 68.0
-    public static let disksHeight = 274.0, networkHeight = 324.0, batteryHeight = 328.0, windowsHeight = 240.0, musicHeight = 220.0, playlistsHeight = 284.0
+    public static let disksHeight = 274.0, networkHeight = 324.0, batteryHeight = 328.0, windowsHeight = 240.0, musicHeight = 220.0, miniPCHeight = 340.0, playlistsHeight = 284.0
     /// The Files page's tiles, and how many rows of them fit before it scrolls.
     public static let shelfColumns = 5, shelfRows = 2, fileHeight = 84.0
     public static let sessionHeight = 44.0, sessionHeading = 16.0
@@ -185,7 +185,9 @@ public enum Island {
             case .download: (headings > 0 ? headings > 1 ? downloadListHeight : downloadHeight
                              : (cards == 0 ? 96 : min(sessionsHeight(cards, headings: 0), 244)) + cardGap + githubButtons) + below
             case .timer: 114 + below
-            case .system: 2 * 72 + cardGap + below
+            // One more for the way to the mini PC, once there is one.
+            case .system: 2 * 72 + cardGap + (cards > 0 ? cardGap + sessionHeight : 0) + below
+            case .miniPC: miniPCHeight + below
             case .disks: disksHeight + below
             case .network: networkHeight + below
             case .battery: batteryHeight + below

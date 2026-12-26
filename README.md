@@ -148,6 +148,15 @@ unexpectedly, it offers to report that the next time it opens.
     and a speed test (macOS's own, against Apple's servers, only when you press it).
   - **Battery**: how long is left, how much power the Mac is using and for what, and its health.
     A message drops out of the notch at 20% and 10% (Settings can turn it off).
+  - **Mini PC**, in System once Settings ▸ Island has its address (`name@minipc.local`, or a name
+    from `~/.ssh/config`): how busy and warm a Linux computer on your network is, its memory and
+    free space, and its processes, services and Docker containers. Hop runs one read-only script
+    there over SSH every few seconds while the page is open, and every five minutes to say when
+    something's wrong (Settings can turn that off). You can start, stop or restart your own services,
+    containers and [homebase](https://github.com/MasonKimball05/homebase)'s apps there, and send it
+    your clipboard; Hop asks before it stops or restarts anything. It uses your SSH key, never a
+    password, and only goes to a computer you've connected to before: run `ssh name@minipc.local`
+    once first. [Setting one up](linux/README.md#from-your-mac) has the steps.
   - **Displays**, in Controls: sliders for the built-in display, the keyboard light, and each
     external monitor that takes its brightness over the cable (DDC/CI, on in most monitors' own
     menus), with its volume when it offers that, and contrast on a right-click. **All Displays** moves
@@ -299,6 +308,12 @@ unexpectedly, it offers to report that the next time it opens.
 Swift 6 and AppKit/SwiftUI, no dependencies. It lives in the menu bar (the hare),
 with no Dock icon.
 
+## On Ubuntu
+
+[Hop for Ubuntu](linux/README.md) is a separate Hop, made for a mini PC: it opens apps and files,
+sends things to your other Tailscale devices, and manages processes, services, containers and
+homebase's apps. It's a `.deb` with each release.
+
 ## Build and install
 
 ```bash
@@ -352,6 +367,20 @@ Hop's What's New window shows after an update, and the release workflow puts it 
 release, where the window that offers the update reads it. The sections are behind **See
 Details**. The top of the file says how to write one; a test fails if the version in
 `Resources/Info.plist` has none.
+
+### Version numbers
+
+Up to the end of 2026, Hop's versions are the usual three numbers, like 1.9.0. **From January 1,
+2027** they're numbered the same way as Eclipse's: **year.major.weekly.subweekly**, starting at
+27.1.0.0.
+
+- **Year:** 27 for 2027. A new year starts again at 1.0.0.
+- **Major:** goes up for a big release, and the two after it start again at 0.
+- **Weekly:** goes up with the first release of a week. Weeks start on Sunday, and one
+  without a release doesn't count: 27.1.3.1 is followed by 27.1.4.0, however long that takes.
+- **Subweekly:** goes up with every other release in the same week: 27.1.4.0, then 27.1.4.1.
+
+Hop compares the numbers in order, so 27.1.0.0 is newer than every 1.x and any copy updates to it.
 
 ### Signed releases
 

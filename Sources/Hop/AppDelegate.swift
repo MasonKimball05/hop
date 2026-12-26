@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let github = GitHubWatcher()
     private let notifications = NotificationWatcher()
     private let batteryWatcher = BatteryWatcher()
+    private let miniPC = MiniPCWatcher()
     private let media = MediaController()
     /// Downloads and conversions that failed, so each is said once.
     private var failed: Set<UUID> = []
@@ -321,6 +322,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         displays.changed = { [weak self] in self?.syncIsland() }
         island.model.displays = displays
         island.model.github = github
+        island.model.miniPC = miniPC
+        miniPC.news = { [weak self] problems in
+            for one in problems { self?.notifications.add(.miniPC, one.text, thread: one.id) { [weak self] in _ = self?.island.toggle(.miniPC) } }
+            guard let self, self.island.panel != nil, let first = problems.first else { return }
+            Toast.show(first.text + (problems.count > 1 ? ", and \(problems.count - 1) more" : ""), symbol: "exclamationmark.triangle",
+                       action: .init(title: "Show", symbol: IslandTool.miniPC.symbol) { [weak self] in _ = self?.island.toggle(.miniPC) })
+        }
         island.model.notifications = notifications
         notifications.changed = { [weak self] in self?.syncIsland() }
         github.changed = { [weak self] in self?.syncIsland() }
@@ -356,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncIsland()
         media.update(MediaController.isOn && island.panel != nil)
         batteryWatcher.update(BatteryWatcher.isOn && island.panel != nil)
+        miniPC.update(MiniPCWatcher.tellsNews && island.panel != nil)
     }
 
     /// Gives the island what's going on now.
@@ -420,7 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .awake: showActivity(.awake)
         case .download: showActivity(.download)
         case .home, .menu: showPanel()
-        case .system, .disks, .network, .battery, .windows, .screen, .controls, .displays, .music, .playlists, .shelf, .claude, .github, .githubItem, .notifications: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
+        case .system, .disks, .network, .battery, .miniPC, .windows, .screen, .controls, .displays, .music, .playlists, .shelf, .claude, .github, .githubItem, .notifications: Toast.show("That shows in the island, which isn\u{2019}t on", symbol: "capsule")
         }
     }
 
@@ -457,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let command = SystemCommand.all.first(where: { $0.name == name }) { model.run(command) }
         }
         switch tool {
-        case .timer, .music, .files, .download, .claudeCode, .github, .notifications, .system, .disks, .network, .battery, .windows, .screen, .controls, .displays, .keepAwake: break
+        case .timer, .music, .files, .download, .claudeCode, .github, .notifications, .system, .disks, .network, .battery, .miniPC, .windows, .screen, .controls, .displays, .keepAwake: break
         case .explain: explainSelection()
         case .menus: model.showAgain(.command(LauncherModel.menuPage))
         case .askClaude: showAsk()

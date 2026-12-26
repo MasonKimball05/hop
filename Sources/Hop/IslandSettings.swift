@@ -28,6 +28,8 @@ struct IslandSettings: View {
     @AppStorage(ClaudeWatcher.onKey) private var claude = true
     @AppStorage(GitHubWatcher.onKey) private var github = true
     @AppStorage(GitHubWatcher.newsKey) private var githubNews = true
+    @AppStorage(MiniPCWatcher.addressKey) private var miniPC = ""
+    @AppStorage(MiniPCWatcher.newsKey) private var miniPCNews = true
     @AppStorage(NotificationWatcher.onKey) private var notifications = true
     @AppStorage(ClaudeWatcher.newsKey) private var claudeNews = true
     @State private var isAllowed = AXIsProcessTrusted()
@@ -108,6 +110,23 @@ struct IslandSettings: View {
                             }
                         }
                     }
+                    Section("Mini PC") {
+                        LabeledContent {
+                            TextField("Address", text: $miniPC, prompt: Text("name@minipc.local")).labelsHidden().frame(width: 190).autocorrectionDisabled()
+                        } label: {
+                            Text("Your mini PC\u{2019}s address")
+                            Text("For a page in System about a Linux computer on your network: how busy it is, and its processes, services and containers. Hop looks over SSH with your key, and changes something there only when you pick it.")
+                        }
+                        if !miniPC.isEmpty, MiniPC.cleaned(miniPC) == nil {
+                            note("That isn\u{2019}t an address. Use your name on it, an @ and its name or IP address, or a name from your SSH settings.")
+                        }
+                        if MiniPC.cleaned(miniPC) != nil {
+                            Toggle(isOn: $miniPCNews) {
+                                Text("Say when something\u{2019}s wrong there")
+                                Text("A service or homebase app fails, the disk is almost full, it runs hot, or it needs a restart. Hop looks every five minutes for this.")
+                            }
+                        }
+                    }
                     Section("Notifications") {
                         Toggle(isOn: $notifications) {
                             Text("Keep recent notifications")
@@ -145,6 +164,8 @@ struct IslandSettings: View {
             let now = NotificationWatcher.notKept()
             if now != notKept { notKept = now }
         }
+        .onChange(of: MiniPC.cleaned(miniPC) == nil) { load(); changed() }
+        .onChange(of: miniPCNews) { changed() }
         .onChange(of: [isOn, hides, fits, media, opensForFiles, claude, github, notifications, lowBattery]) { changed() }
     }
 

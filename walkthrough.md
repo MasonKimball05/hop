@@ -5,7 +5,7 @@ what you're doing in view. Press **⌥ Space**, type a few letters and press **R
 Whatever is running, like a focus session, a song, a download or a Claude Code session,
 sits beside the camera until you need it.
 
-The pictures below use made-up songs, sessions and pull requests, in the Sunset theme.
+The pictures below use made-up songs, sessions, pull requests and devices, in the Sunset theme.
 
 ## About Hop
 
@@ -112,6 +112,32 @@ and network. Each box opens a page with more detail.
 
 ![System with Processor, Memory, Battery, Free Space and Network](docs/walkthrough/island-system.jpg)
 
+### Mini PC
+
+Add the address of a Linux computer on your network in **Settings ▸ Island**, and System gets
+a page about it: how busy, warm and full it is, its processes, services and containers, and
+the apps [homebase](https://github.com/MasonKimball05/homebase) runs on it. Start, stop or
+restart your own; Hop asks before it stops or restarts anything. It looks over SSH with your
+own key, never a password, and a message tells you when something goes wrong there.
+
+![The Mini PC page with Processor, Memory, Free Space and Temperature, and homebase's apps with buttons to restart and stop them](docs/walkthrough/island-minipc.jpg)
+
+## Hop for Ubuntu
+
+The mini PC can have a Hop of its own: a smaller one, made for Ubuntu's desktop. Type to open
+an app or file, work out a sum or change units. Its first page shows how the computer is
+doing, what's playing, your other devices and its tools.
+
+![Hop for Ubuntu's first page, with graphs, a song, three devices and ten tools](docs/walkthrough/ubuntu-home.jpg)
+
+With [Tailscale](https://tailscale.com), it reaches your other devices: send files or what you
+copied, open an SSH session, or check the connection. What they send back goes into Downloads
+by itself.
+
+![A device's page, with Send Files, Send What You Copied, Open SSH Session and Check the Connection](docs/walkthrough/ubuntu-device.jpg)
+
+[Hop for Ubuntu](linux/README.md) has the rest, and how to install it.
+
 ## More that Hop does
 
 - **Find files** by name with `f syllabus`.
@@ -130,7 +156,7 @@ The [README](README.md) covers all of it in detail.
 Download the latest version from
 [Releases](https://github.com/MasonKimball05/hop/releases), open it, and drag Hop to
 Applications. The first time it opens, **Welcome to Hop** walks you through setup. Hop
-needs macOS 26.
+needs macOS 26. The `.deb` there is Hop for Ubuntu, for 24.04 or later.
 
 To build it yourself instead, run `make install`. [Build and
 install](README.md#build-and-install) in the README has the details.

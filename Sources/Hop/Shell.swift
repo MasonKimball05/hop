@@ -30,21 +30,31 @@ enum Shell {
         }.value
     }
 
-    /// What a tool printed, however it ended, without its error messages. One that's still
-    /// going after `timeout` seconds is stopped; -1 when it couldn't be started.
-    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], timeout: Double) async -> (status: Int32, text: String) {
+    /// What a tool printed, however it ended, without its error messages unless you want them. One that's still
+    /// going after `timeout` seconds is stopped; -1 when it couldn't be started. `input` is what it reads.
+    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], withErrors: Bool = false, input: Data? = nil, timeout: Double) async -> (status: Int32, text: String) {
         await Task.detached {
             let process = Process(), pipe = Pipe()
             process.executableURL = URL(filePath: tool)
             process.arguments = arguments
             process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
             process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
+            if withErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
+            let typed = input.map { _ in Pipe() }
+            if let typed { process.standardInput = typed } else { process.standardInput = FileHandle.nullDevice }
             guard (try? process.run()) != nil else { return (-1, "") }
             let id = process.processIdentifier
             let stop = DispatchWorkItem { kill(id, SIGKILL) }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
+            if let typed, let input {
+                // One that ends without reading it all mustn't take Hop with it.
+                _ = fcntl(typed.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                // While what it says is read, or a lot of both would leave each waiting for the other.
+                DispatchQueue.global().async {
+                    try? typed.fileHandleForWriting.write(contentsOf: input)
+                    try? typed.fileHandleForWriting.close()
+                }
+            }
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             // It has closed its output, so it's as good as done.
             stop.cancel()
