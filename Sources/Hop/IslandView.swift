@@ -66,6 +66,7 @@ final class IslandModel {
     var notifications: NotificationWatcher?
     var desk: DownloadDesk?
     var displays: DisplayControl?
+    var miniPC: MiniPCWatcher?
     @ObservationIgnored var received: (Shelf.Drop, [URL]) -> Void = { _, _ in }
 
     /// What's playing elsewhere; none in checks that don't need it.
@@ -118,6 +119,7 @@ final class IslandModel {
         case .screen: tools.count { $0.parent == .screen }
         case .displays: displays?.rows ?? 0
         case .controls: tools.count { $0.parent == .controls }
+        case .system: tools.contains(.miniPC) ? 1 : 0
         default: 0
         }
     }
@@ -415,6 +417,7 @@ struct IslandView: View {
                 case .controls: IslandMenu(model: model, parent: .controls)
                 case .displays: if let displays = model.displays { IslandDisplays(displays: displays) }
                 case .awake: IslandAwake(model: model)
+                case .miniPC: if let miniPC = model.miniPC { IslandMiniPC(model: model, watcher: miniPC) }
                 }
             }
             .padding(.top, Island.underCamera)
@@ -442,7 +445,7 @@ extension Island.Page {
         case .playlists: .music
         case .githubItem: .github
         case .download: .shelf
-        case .disks, .network, .battery: .system
+        case .disks, .network, .battery, .miniPC: .system
         case .displays, .awake: .controls
         case .windows: .screen
         default: .menu
@@ -470,6 +473,7 @@ extension Island.Page {
         case .controls: "Controls"
         case .displays: "Displays"
         case .awake: "Keep Awake"
+        case .miniPC: "Mini PC"
         }
     }
 }

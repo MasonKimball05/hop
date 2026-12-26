@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.8.1</string>
+	<string>1.9.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -59,6 +59,8 @@
 	<string>Hop listens while you ask Claude a question out loud, or dictate.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Hop turns what you say into text, on this Mac where possible.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Hop connects to your mini PC over SSH to show how it’s doing, if you add one in Settings, and to homebase if you use it.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Mason Kimball</string>
 </dict>

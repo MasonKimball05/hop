@@ -12,9 +12,15 @@ public struct HomebaseClient: Sendable {
         public let restarts: Int
         public let url: String?
 
+        init(name: String, title: String, state: String) {
+            (self.name, self.title, self.state, message, restarts, url) = (name, title, state, nil, 0, nil)
+        }
+
         public var id: String { name }
         public var displayName: String { title.isEmpty ? name : title }
         public var isRunning: Bool { state == "running" || state == "external" }
+        /// Not one homebase didn't start, but one it keeps starting again too.
+        public var canStop: Bool { ["running", "starting", "backoff"].contains(state) }
     }
 
     public enum Action: String, Sendable, CaseIterable {

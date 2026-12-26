@@ -25,7 +25,7 @@ DEVELOPER_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | a
 # API key (NOTARY_KEY=path/to/key.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…), as CI does.
 NOTARY_AUTH = $(if $(NOTARY_PROFILE),--keychain-profile "$(NOTARY_PROFILE)",--key "$(NOTARY_KEY)" --key-id "$(NOTARY_KEY_ID)" --issuer "$(NOTARY_ISSUER)")
 
-.PHONY: test app dist notarized dmg install dev run clean
+.PHONY: test app dist deb notarized dmg install dev run clean
 
 test:
 	swift test --scratch-path $(BUILD)
@@ -49,6 +49,12 @@ app:
 dist: app
 	rm -f $(CACHE)/Hop.zip
 	ditto -c -k --keepParent $(APP) $(CACHE)/Hop.zip
+
+# Hop for Ubuntu (linux/), as a .deb. It's only Python, so it's built here as well as there.
+deb:
+	mkdir -p $(CACHE)
+	sips -s format png -z 256 256 Resources/Hop.icns --out $(CACHE)/hop.png >/dev/null
+	linux/build-deb.py $(VERSION) $(CACHE)/hop.png $(CACHE)
 
 # Hop.zip signed with Developer ID, notarized by Apple and stapled: it opens on any Mac
 # without a warning. On a rejection, prints Apple's log of what was wrong.

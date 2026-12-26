@@ -5,3 +5,6 @@
 
 # Personal notes and commands, not for the public repo.
 *.local.md
+
+# Python leaves these next to linux/.
+__pycache__/

@@ -101,6 +101,11 @@ jobs:
           make dist
           mv ~/Library/Caches/Hop/Hop.zip "Hop-$VERSION.zip"
 
+      - name: Build Hop for Ubuntu
+        run: |
+          make deb
+          mv ~/Library/Caches/Hop/hop-launcher_*.deb .
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,6 +129,7 @@ jobs:
           Ask Claude needs [Claude Code](https://claude.com/claude-code) installed and signed in.
           NOTES
           fi
+          printf '\n**On Ubuntu 24.04 or later:** download hop-launcher_%s_all.deb. It is a smaller Hop, and tells you when there is a newer one.\n' "$VERSION" >> notes.md
           # This version's short list, which Hop's update window shows: what's under its
           # heading in CHANGELOG.md, up to the next one.
           glance=$(awk -v heading="## $VERSION" '$0 == heading { on = 1; next } /^##/ { on = 0 } on' CHANGELOG.md)
@@ -132,6 +138,7 @@ jobs:
           else
             echo "::warning::CHANGELOG.md has nothing for $VERSION, so the release has only GitHub's own notes."
           fi
+          assets+=("hop-launcher_${VERSION}_all.deb")
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
             --title "Hop $VERSION" --notes-file notes.md --generate-notes --verify-tag
 
