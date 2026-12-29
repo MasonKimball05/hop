@@ -307,6 +307,10 @@ unexpectedly, it offers to report that the next time it opens.
     Umbra** too. When Umbra lists your mini PC, the Mini PC page opens homebase's apps in your browser
     through it, and with Umbra as your terminal, the SSH session too. Settings ▸ Integrations can have
     focus sessions open a workspace.
+    Umbra's own alerts show on the island, and its snippets by name in the search, each once it's
+    turned on in Umbra's Settings; a Claude Code session in Umbra opens at its tab. Hop reads three
+    files Umbra writes for it (`links.json`, `tabs-open.json`, `alerts.json`) and writes one,
+    `alerts-shown.json`, with the ids of the alerts it showed.
   - **Daybook** ([my calendar app](https://github.com/MasonKimball05/Daybook)) shows today's
     events, tasks due and countdowns; Return on a task checks it off. With nothing typed,
     the next event is at the top. Type `task call mom friday 3pm`, `event coffee thu 2pm`,

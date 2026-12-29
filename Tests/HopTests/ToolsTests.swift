@@ -214,6 +214,57 @@ import Testing
         #expect(!model.rows.contains { $0.id == "sweep-scan" })
     }
 
+    @Test func showsUmbrasAlertsAndTakesThemDown() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "hop-umbra-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func write(_ alerts: [(id: String, age: Double)], app: Int = 50) throws {
+            let all = alerts.map { #"{"id":"\#($0.id)","tab":"hop","kind":"finished","time":\#(Int(1000 - $0.age)),"link":"umbra://tab?id=\#($0.id)"}"# }
+            try Data(#"{"version":1,"app":\#(app),"alerts":[\#(all.joined(separator: ","))]}"#.utf8).write(to: folder.appending(path: Umbra.alertsFile), options: .atomic)
+        }
+        func shown() -> String { (try? String(contentsOf: folder.appending(path: Umbra.shownFile), encoding: .utf8)) ?? "" }
+        let watcher = UmbraWatcher(folder: folder)
+        var said: [String] = [], taken: Set<String> = [], canShow = false
+        watcher.isOn = { true }
+        watcher.isUmbra = { $0 == 50 }
+        watcher.now = { Date(timeIntervalSince1970: 1000.5) }
+        watcher.show = { if canShow { said.append($0.id) }; return canShow }
+        watcher.gone = { taken.formUnion($0) }
+        // Hidden, too old, or from something else: Umbra isn't told it was shown.
+        try write([("hidden", 0)]); watcher.look()
+        canShow = true
+        try write([("hidden", 0), ("old", 60)]); watcher.look()
+        try write([("fake", 0)], app: 51); watcher.look()
+        #expect(said.isEmpty && shown().isEmpty)
+        // As Umbra does it: the file is replaced, and the folder says so.
+        watcher.update(true)
+        defer { watcher.update(false) }
+        try write([("new", 0)])
+        for _ in 0..<200 where !shown().contains("new") { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(said == ["new"] && shown().contains(#""new""#))
+        #expect(try FileManager.default.attributesOfItem(atPath: folder.appending(path: Umbra.shownFile).path)[.posixPermissions] as? Int == 0o600)
+        let tab = Umbra.Tab(process: 1, name: "hop", link: URL(string: "umbra://tab?id=new")!)
+        #expect(watcher.justShown(tab) == "new" && watcher.justShown(nil) == nil)
+        try write([])
+        for _ in 0..<200 where taken.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(taken == ["new"] && said == ["new"])
+    }
+
+    @Test func alertsLeaveTheListOnceLookedAt() {
+        let watcher = NotificationWatcher(watchesBanners: false, defaults: UserDefaults(suiteName: "hop-test-\(UUID().uuidString)")!)
+        watcher.update(true)
+        watcher.add(.umbra, "one", about: .terminal(id: "1"))
+        watcher.add(.umbra, "two", about: .terminal(id: "2"))
+        watcher.settle(terminals: ["1", "9"])
+        #expect(watcher.items.map(\.title) == ["two"] && watcher.items.first?.sender == "Umbra")
+        #expect(NotificationRule(key: "umbra")?.name == "Umbra")
+    }
+
+    @Test func aProgramsLineGoesUpToWhatStartedIt() {
+        let line = ClaudeWatcher.line(from: getpid())
+        #expect(line.first == getpid() && line.dropFirst().first == getppid() && ClaudeWatcher.line(from: 0).isEmpty)
+    }
+
     @Test func opensFoldersInTheTerminalYouChose() {
         #expect(TerminalApp.current(chosen: nil) { _ in true } == .wezterm && TerminalApp.current(chosen: "umbra") { _ in true } == .umbra)
         #expect(TerminalApp.current(chosen: nil) { $0 != .wezterm } == .terminal)

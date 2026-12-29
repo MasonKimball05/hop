@@ -110,12 +110,20 @@ final class IslandController {
 
     /// Drops a line out of the notch. False when the island isn't there to show it.
     @discardableResult
-    func say(_ text: String, symbol: String, action: FocusNextPanel.Choice? = nil) -> Bool {
+    func say(_ text: String, symbol: String, action: FocusNextPanel.Choice? = nil, id: String? = nil) -> Bool {
         guard isInSight, !model.isOpen, Self.isOn(Self.messagesKey) else { return false }
         // Longer for more to read, or something to click.
-        show(.init(text: text, symbol: symbol, choices: action.map { [$0] } ?? []),
+        show(.init(text: text, symbol: symbol, choices: action.map { [$0] } ?? [], id: id),
              for: max(2.2, Double(text.count) * 0.05) * Self.messageTime + (action == nil ? 0 : 2.5))
         return true
+    }
+
+    /// Takes down what was said, if it's one of these.
+    func take(_ ids: Set<String>) {
+        guard let id = model.message?.id, ids.contains(id) else { return }
+        messageEnd?.cancel()
+        model.message = nil
+        restage()
     }
 
     /// Asks what's next. It drops out for a while, then waits beside the camera until

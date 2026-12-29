@@ -72,6 +72,7 @@ struct IslandNotifications: View {
         case .focus: "timer"
         case .battery: "battery.25percent"
         case .miniPC: IslandTool.miniPC.symbol
+        case .umbra: LauncherModel.umbraSymbol
         }
     }
 
@@ -154,6 +155,8 @@ private struct Row: View {
         case .session(_, _, let folder):
             Button("Show Session") { open() }
             places(folder)
+        case .terminal:
+            Button("Show in Umbra") { open() }
         case nil:
             Button("Open") { open() }
         }

@@ -6,13 +6,15 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
     /// Where it came from: Hop's own say what they were about.
     public enum Source: Equatable, Sendable {
         case app(String)
-        case claudeCode, askClaude, github, download, focus, battery, miniPC
+        case claudeCode, askClaude, github, download, focus, battery, miniPC, umbra
     }
 
     /// What more is known about one of Hop's own, for what can be done with it.
     public enum About: Equatable, Sendable {
         case github(GitHubActivity.News.Kind, URL, GitHubActivity.Subject? = nil)
         case session(id: String, needsYou: Bool, folder: URL)
+        /// One of Umbra's alerts, by its id.
+        case terminal(id: String)
     }
 
     public let id: String
@@ -66,6 +68,7 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
         case .focus: "Focus"
         case .battery: "Battery"
         case .miniPC: "Mini PC"
+        case .umbra: "Umbra"
         }
     }
 
@@ -80,6 +83,7 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
         case .focus: .focus
         case .battery: .battery
         case .miniPC: .miniPC
+        case .umbra: .umbra
         }
     }
 
@@ -88,7 +92,7 @@ public struct RecentNotification: Equatable, Identifiable, Sendable {
         switch about {
         case .github(let kind, _, _): .githubKind(kind)
         case .session(_, let needsYou, _): needsYou ? .needsYou : .finished
-        case nil: nil
+        case .terminal, nil: nil
         }
     }
 
@@ -130,7 +134,7 @@ public struct NotificationRule: Hashable, Identifiable, Sendable {
     private static let appPrefix = "app:"
     public static func app(_ name: String) -> Self { Self(appPrefix + name) }
     public static let claudeCode = Self("claudeCode"), finished = Self("claudeCode.finished"), needsYou = Self("claudeCode.needsYou")
-    public static let askClaude = Self("askClaude"), github = Self("github"), download = Self("download"), focus = Self("focus"), battery = Self("battery"), miniPC = Self("miniPC")
+    public static let askClaude = Self("askClaude"), github = Self("github"), download = Self("download"), focus = Self("focus"), battery = Self("battery"), miniPC = Self("miniPC"), umbra = Self("umbra")
     public static func githubKind(_ kind: GitHubActivity.News.Kind) -> Self {
         switch kind {
         case .failed: Self("github.failed")
@@ -143,7 +147,7 @@ public struct NotificationRule: Hashable, Identifiable, Sendable {
     private static let names = [
         "claudeCode": "Claude Code", "claudeCode.finished": "Finished Sessions", "claudeCode.needsYou": "Sessions That Need You",
         "askClaude": "Ask Claude", "github": "GitHub", "github.failed": "Failed Checks", "github.asked": "Review Requests",
-        "github.released": "Releases", "github.passed": "Passed Checks", "download": "Downloads", "focus": "Focus", "battery": "Battery", "miniPC": "Mini PC",
+        "github.released": "Releases", "github.passed": "Passed Checks", "download": "Downloads", "focus": "Focus", "battery": "Battery", "miniPC": "Mini PC", "umbra": "Umbra",
     ]
 
     /// "Slack", "GitHub" or "Passed Checks"
@@ -192,6 +196,13 @@ public struct NotificationLog: Equatable, Sendable {
     public mutating func settle(waiting sessions: Set<String>) -> Bool {
         let before = items.count
         items.removeAll { if case .session(let id, true, _) = $0.about { !sessions.contains(id) } else { false } }
+        return items.count != before
+    }
+
+    /// Takes out Umbra's alerts you've since looked at. False when there was none.
+    public mutating func settle(terminals ids: Set<String>) -> Bool {
+        let before = items.count
+        items.removeAll { if case .terminal(let id) = $0.about { ids.contains(id) } else { false } }
         return items.count != before
     }
 

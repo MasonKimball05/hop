@@ -21,6 +21,21 @@ Bullets can wrap onto more lines, and have **bold** and `code` in them.
 A version needs only the short list; the sections are for See Details.
 -->
 
+## 27.1.0.0
+
+- Umbra’s alerts on the island: a command finished or failed, or something needs you
+- Click a Claude Code session that’s in Umbra to go to its tab
+- Find Umbra’s snippets in Hop’s search
+- New version numbers, the same kind as Eclipse’s: the year, a major number, the week and the release
+
+### Integrations
+
+These need Umbra 0.6.0 or later.
+
+- New: Umbra’s alerts show on the island, by the tab’s name. Click one to go to that tab. It goes once you’ve looked there. Turn on Show Alerts in Hop in Umbra’s Settings; whatever Hop can’t show, such as in full screen, Umbra still does
+- New: Clicking a Claude Code session goes to its tab, when it runs in Umbra on this Mac
+- New: Umbra’s snippets are in Hop’s search and on the Umbra page, by name. One opens in Umbra, to copy or run. Turn on List Snippets in Hop there
+
 ## 1.10.0
 
 - Mini PC: send it files, read its apps’ logs, run commands you saved there, and hear when it goes offline
