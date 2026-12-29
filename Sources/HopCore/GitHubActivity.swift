@@ -16,6 +16,7 @@ public struct GitHubActivity: Equatable, Sendable {
         public let author: String
         /// The commit its checks are for.
         public let head: String
+        public let branch: String
         public let checks: GitHubStatus.Outcome
         public let standing: Standing
         public let updated: Date
@@ -63,7 +64,7 @@ public struct GitHubActivity: Equatable, Sendable {
      asked:search(query:"is:pr is:open review-requested:@me archived:false sort:updated-desc",type:ISSUE,first:20){nodes{...pull}}
      issues:search(query:"is:issue is:open assignee:@me archived:false",type:ISSUE){issueCount}
     }
-    fragment pull on PullRequest{id number title url updatedAt isDraft reviewDecision mergeable mergeStateStatus author{login} repository{nameWithOwner}
+    fragment pull on PullRequest{id number title url headRefName updatedAt isDraft reviewDecision mergeable mergeStateStatus author{login} repository{nameWithOwner}
      commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}
     """
 
@@ -91,7 +92,7 @@ public struct GitHubActivity: Equatable, Sendable {
                 // Anything else, GitHub hasn't worked out yet or a rule is in the way.
                 else if merge == "CLEAN" || merge == "HAS_HOOKS" { .ready } else { .waiting }
             return Pull(id: id, number: number, title: title, url: url, repo: repo, author: (item["author"] as? [String: Any])?["login"] as? String ?? "Someone",
-                        head: commit?["oid"] as? String ?? "", checks: checks, standing: standing, updated: date(item["updatedAt"]))
+                        head: commit?["oid"] as? String ?? "", branch: item["headRefName"] as? String ?? "", checks: checks, standing: standing, updated: date(item["updatedAt"]))
         }
 
         func run(_ item: [String: Any]) -> Run? {

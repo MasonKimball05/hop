@@ -109,6 +109,7 @@ struct IslandSettings: View {
                                     Text("Say when checks finish, a release is out or someone wants your review")
                                     Text("Checks count when they\u{2019}re for your own pull requests and pushes.")
                                 }
+                                ClaudeNewsSettings()
                             }
                         }
                     }

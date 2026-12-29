@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let shelf = ShelfStore(folder: ConfigFile.folder)
     private let claudeCode = ClaudeWatcher()
     private let github = GitHubWatcher()
+    private let teller = ClaudeTeller()
     private let notifications = NotificationWatcher()
     private let batteryWatcher = BatteryWatcher()
     private let miniPC = MiniPCWatcher()
@@ -386,6 +387,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Toast.show(first.text + (news.count > 1 ? ", and \(news.count - 1) more" : ""), symbol: first.kind.symbol, action: .init(title: "Show", symbol: "arrow.up.forward") { [weak self] in
                 if news.count > 1 { _ = self?.island.toggle(.github) } else { NSWorkspace.shared.open(first.url) }
             })
+        }
+        teller.activity = { [weak self] in self.flatMap { $0.github.hasFailed ? nil : $0.github.activity } }
+        github.everyNews = { [weak self] news in Task { await self?.teller.take(news) } }
+        teller.said = { [weak self] said in
+            guard let self, self.island.panel != nil else { return }
+            switch said {
+            case .sent(let session, let count):
+                Toast.show("Told \u{201C}\(session.title.prefix(40))\u{201D} \(count > 1 ? "\(count) things" : "the news") from GitHub", symbol: "paperplane.fill",
+                           action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+            case .waits(let session, let usage):
+                let name = "\u{201C}\(session.title.prefix(40))\u{201D}"
+                Toast.show(usage.map { "\(name) hears from GitHub when your Claude plan has room (\($0.words))" } ?? "\(name) hasn\u{2019}t been told: Hop can\u{2019}t see how much of your Claude plan is used", symbol: "hourglass",
+                           action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+            }
         }
         batteryWatcher.isLow = { [weak self] percent in
             self?.notifications.add(.battery, "\(percent)% battery left", thread: "low") { [weak self] in _ = self?.island.toggle(.battery) }

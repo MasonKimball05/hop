@@ -26,6 +26,8 @@ final class GitHubWatcher {
     private(set) var folders: [String: URL] = [:]
     @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored var news: ([GitHubActivity.News]) -> Void = { _ in }
+    /// All of it, also when the island isn't to say so.
+    @ObservationIgnored var everyNews: ([GitHubActivity.News]) -> Void = { _ in }
     @ObservationIgnored private let ask: @Sendable () async -> Answer
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var isLooking = false
@@ -190,6 +192,7 @@ final class GitHubWatcher {
         case .failed: hasFailed = true
         }
         if was != (activity, isSignedOut, hasFailed) { changed() }
+        if !told.isEmpty { everyNews(told) }
         if !told.isEmpty, Self.isSet(Self.newsKey) { news(told) }
     }
 

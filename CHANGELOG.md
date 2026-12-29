@@ -26,7 +26,16 @@ A version needs only the short list; the sections are for See Details.
 - Umbra’s alerts on the island: a command finished or failed, or something needs you
 - Click a Claude Code session that’s in Umbra to go to its tab
 - Find Umbra’s snippets in Hop’s search
+- Claude Code sessions can hear when their repo’s checks fail or a release is out, within plan limits you set
 - New version numbers, the same kind as Eclipse’s: the year, a major number, the week and the release
+
+### Claude Code
+
+Off until you turn it on in Settings ▸ Island, under GitHub, as each message uses some of your Claude plan.
+
+- New: When checks or a release on GitHub finish, the Claude Code session in that repo gets a message and starts on it. Choose which: failed checks, failed releases, releases and passed checks
+- New: Each kind has its own limit. Once that much of your plan is used, 5-hour or weekly, it waits until there’s room or is skipped. What waited is sent only if it’s still true
+- New: Leave out single repos
 
 ### Integrations
 

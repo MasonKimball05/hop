@@ -31,13 +31,14 @@ enum Shell {
     }
 
     /// What a tool printed, however it ended, without its error messages unless you want them. One that's still
-    /// going after `timeout` seconds is stopped; -1 when it couldn't be started. `input` is what it reads, or `inputFile` for one too big to hold.
-    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], withErrors: Bool = false, input: Data? = nil, inputFile: URL? = nil, timeout: Double) async -> (status: Int32, text: String) {
+    /// going after `timeout` seconds is stopped; -1 when it couldn't be started. `only` is all of its environment, in place of Hop's own. `input` is what it reads, or `inputFile` for one too big to hold.
+    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], only: [String: String]? = nil, in directory: URL? = nil, withErrors: Bool = false, input: Data? = nil, inputFile: URL? = nil, timeout: Double) async -> (status: Int32, text: String) {
         await Task.detached {
             let process = Process(), pipe = Pipe()
             process.executableURL = URL(filePath: tool)
             process.arguments = arguments
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+            process.environment = (only ?? ProcessInfo.processInfo.environment).merging(environment) { $1 }
+            if let directory { process.currentDirectoryURL = directory }
             process.standardOutput = pipe
             if withErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
             let typed = input.map { _ in Pipe() }

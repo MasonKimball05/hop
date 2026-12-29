@@ -20,8 +20,8 @@ extension Umbra {
         }
 
         /// Umbra shows it itself after two seconds, so an older one isn't for Hop any more. Its
-        /// time is in whole seconds, which makes it look up to one older than it is.
-        public func isNew(now: Date = .now) -> Bool { abs(now.timeIntervalSince(at)) < 2 }
+        /// time is in whole seconds, rounded down, so one of two seconds can look like three.
+        public func isNew(now: Date = .now) -> Bool { abs(now.timeIntervalSince(at)) < 3 }
     }
 
     /// `app` is the Umbra that wrote it: once that one isn't running, none of it is true.

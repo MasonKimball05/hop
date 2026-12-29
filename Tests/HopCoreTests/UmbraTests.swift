@@ -89,7 +89,7 @@ import Testing
         """#.utf8)))
         #expect(written.items.map(\.text) == ["\u{201C}hop\u{201D} failed", "\u{201C}Terminal\u{201D} needs you"])
         let first = try #require(written.items.first)
-        #expect(first.isNew(now: Date(timeIntervalSince1970: 101.9)) && !first.isNew(now: Date(timeIntervalSince1970: 102)))
+        #expect(first.isNew(now: Date(timeIntervalSince1970: 102.9)) && !first.isNew(now: Date(timeIntervalSince1970: 103)))
         struct Shown: Decodable { let version: Int, shown: [String] }
         func read(_ data: Data) throws -> [String] { try JSONDecoder().decode(Shown.self, from: data).shown }
         let one = Umbra.shown(adding: ["1"], to: Data("junk".utf8))
