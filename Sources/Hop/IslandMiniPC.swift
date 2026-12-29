@@ -170,7 +170,7 @@ struct IslandMiniPC: View {
             case .homebase: homebase(pc)
             case .commands:
                 ForEach(pc.commands) { command in
-                    row(command.name, command.text.replacing("\n", with: " "), color: nil, more: ("play.fill", "Run \(command.name)", { open(command.name) { await MiniPCWatcher.run(command, on: $0) } })) {}
+                    row(command.name, command.text.replacing("\n", with: " "), color: nil, more: [("play.fill", "Run \(command.name)", { open(command.name) { await MiniPCWatcher.run(command, on: $0) } })]) {}
                 }
                 if pc.commands.isEmpty { none("Save some in Hop on your mini PC, under Commands") }
             case .containers:
@@ -188,9 +188,15 @@ struct IslandMiniPC: View {
         ForEach(pc.homebase) { app in
             row(app.displayName, [app.message, pc.backups[app.name]?.words()].compactMap { $0.flatMap { $0.isEmpty ? nil : $0 } }.joined(separator: " \u{00B7} "), color: app.isRunning ? .green : ["crashed", "backoff"].contains(app.state) ? .orange : .gray,
                 change: app.state == "external" ? nil : (.homebase, app.name, app.canStop),
-                more: app.state == "external" ? nil : ("text.alignleft", "Log of \(app.displayName)", { open("\(app.displayName) Log") { await MiniPCWatcher.log(of: app.name, on: $0) } })) { Text(app.state.capitalized) }
+                more: web(app, pc) + (app.state == "external" ? [] : [("text.alignleft", "Log of \(app.displayName)", { open("\(app.displayName) Log") { await MiniPCWatcher.log(of: app.name, on: $0) } })])) { Text(app.state.capitalized) }
         }
         if pc.homebase.isEmpty { none("homebase isn\u{2019}t answering") }
+    }
+
+    /// In the browser through Umbra, when it lists this computer.
+    private func web(_ app: HomebaseClient.App, _ pc: MiniPC) -> [(symbol: String, title: String, act: () -> Void)] {
+        guard app.isRunning, let port = app.url.flatMap(URL.init(string:))?.port, let device = LauncherModel.umbraLinks()?.device(at: watcher.address ?? "", named: pc.name) else { return [] }
+        return [("arrow.up.forward", "Open \(app.displayName) with Umbra", { model.close(); LauncherModel.openInUmbra(device.web(port: port)) })]
     }
 
     private static func one(_ value: Double) -> String { value >= 10 ? "\(Int(value.rounded()))" : String(format: "%.1f", value) }
@@ -199,7 +205,7 @@ struct IslandMiniPC: View {
         Text(text).font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 34)
     }
 
-    private func row(_ name: String, _ detail: String, color: Color?, change: (kind: MiniPC.Kind, name: String, canStop: Bool)? = nil, more: (symbol: String, title: String, act: () -> Void)? = nil, @ViewBuilder _ value: () -> some View) -> some View {
+    private func row(_ name: String, _ detail: String, color: Color?, change: (kind: MiniPC.Kind, name: String, canStop: Bool)? = nil, more: [(symbol: String, title: String, act: () -> Void)] = [], @ViewBuilder _ value: () -> some View) -> some View {
         let isAsking = change.map { asking?.kind == $0.kind && asking?.name == $0.name } ?? false
         return HStack(spacing: 8) {
             if let color { Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true) }
@@ -213,7 +219,7 @@ struct IslandMiniPC: View {
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 HStack(spacing: 4) { value() }.font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                if let more { icon(more.symbol, more.title, more.act) }
+                ForEach(more, id: \.title) { icon($0.symbol, $0.title, $0.act) }
                 if let change {
                     if going?.kind == change.kind, going?.name == change.name { ProgressView().controlSize(.mini) }
                     else if change.canStop {
@@ -228,7 +234,7 @@ struct IslandMiniPC: View {
         .font(.system(size: 12)).lineLimit(1)
         .padding(.horizontal, 10).frame(height: 26)
         .background(.white.opacity(isAsking ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .accessibilityElement(children: change == nil && more == nil ? .combine : .contain)
+        .accessibilityElement(children: change == nil && more.isEmpty ? .combine : .contain)
     }
 
     private func icon(_ symbol: String, _ title: String, _ act: @escaping () -> Void) -> some View {
@@ -306,7 +312,9 @@ struct IslandMiniPC: View {
         if let address = watcher.address {
             IslandButton(title: "Open SSH Session") {
                 model.close()
-                if let url = MiniPC.link(to: address) { NSWorkspace.shared.open(url) }
+                if TerminalApp.current() == .umbra, let device = LauncherModel.umbraLinks()?.device(at: address, named: watcher.pc?.name) {
+                    LauncherModel.openInUmbra(device.link)
+                } else if let url = MiniPC.link(to: address) { NSWorkspace.shared.open(url) }
             }
             if watcher.trouble == nil, watcher.pc != nil {
                 IslandButton(title: "Send Clipboard") { send(to: address) }

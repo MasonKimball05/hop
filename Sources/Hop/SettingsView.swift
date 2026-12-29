@@ -248,6 +248,9 @@ struct SettingsView: View {
     @AppStorage("claudePath") private var claudePath = ""
     @AppStorage("notesFolder") private var notesFolder = ""
     @AppStorage("reposFolder") private var reposFolder = ""
+    @AppStorage(TerminalApp.key) private var terminal = ""
+    @AppStorage(LauncherModel.umbraFocusKey) private var umbraFocus = ""
+    @State private var umbraWorkspaces: [String] = []
     @AppStorage(VideoDownloader.folderKey) private var videosFolder = ""
     @AppStorage("homebaseURL") private var homebaseURL = ""
     @AppStorage("jobTrackerURL") private var jobTrackerURL = ""
@@ -411,6 +414,12 @@ struct SettingsView: View {
                         }
                     }
                     Text("Where \u{201C}repo \u{2026}\u{201D} and Repos look for git projects, one level down.")
+                    Picker(selection: Binding(get: { TerminalApp.current(chosen: terminal) }, set: { terminal = $0.rawValue })) {
+                        ForEach(TerminalApp.allCases.filter(\.isHere), id: \.self) { Text($0.name).tag($0) }
+                    } label: {
+                        Text("Open folders in")
+                        Text("For Open in Terminal, in Repos and on the island.")
+                    }
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -527,6 +536,20 @@ struct SettingsView: View {
             case .integrations:
             Form {
                 integrations
+                if isOn(.umbra) {
+                    Section("Umbra") {
+                        Picker("Focus sessions open", selection: $umbraFocus) {
+                            Text("Nothing").tag("")
+                            Text("The workspace the label names (\u{201C}focus coding\u{201D})").tag(Umbra.fromLabel)
+                            // One that's gone stays shown as what's chosen.
+                            let names = umbraWorkspaces + (["", Umbra.fromLabel].contains(umbraFocus) || umbraWorkspaces.contains(umbraFocus) ? [] : [umbraFocus])
+                            if !names.isEmpty { Divider() }
+                            ForEach(names, id: \.self) { Text($0).tag($0) }
+                        }
+                        Text("Adds the workspace\u{2019}s tabs to the ones open in Umbra, each time a session starts.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    .onAppear { umbraWorkspaces = LauncherModel.umbraLinks()?.workspaces.map(\.name) ?? [] }
+                }
                 if isOn(.eclipse) {
                     Section("Eclipse") {
                         Toggle("Show watched-page changes and new Live Folder items in the menu bar", isOn: eclipseUpdates)

@@ -95,16 +95,22 @@ def _desktop():
     return dict(one.split("=", 1) for one in said.splitlines() if one.startswith(("DISPLAY=", "XAUTHORITY=")))
 
 
-def main():
+def use_x11():
+    """Only counts before GTK is loaded: it stays with the desktop it opened first."""
     if not os.environ.get("DISPLAY"):
         os.environ.update(_desktop())
     os.environ.update(GDK_BACKEND="x11", GTK_A11Y="none")
+
+
+def main():
     import gi
     gi.require_version("Gdk", "4.0")
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gdk, GLib, Gtk
     if not os.environ.get("DISPLAY") or not Gtk.init_check():
         return "Nobody is logged in to the desktop there"
+    if "X11" not in Gdk.Display.get_default().__gtype__.name:
+        return "Hop couldn’t reach the clipboard there"
     board, loop = Gdk.Display.get_default().get_clipboard(), GLib.MainLoop()
     last, waiting = None, 0
 

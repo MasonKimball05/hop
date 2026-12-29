@@ -6,13 +6,18 @@ import sys
 import threading
 import time
 
-import gi
+from . import clip
+
+if sys.argv[1:] == ["clipboard"]:
+    clip.use_x11()  # Before GTK, which opens the desktop as soon as it's loaded.
+
+import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import alerts, clip, look, prefs, receive, receiver, release, saved  # noqa: E402
+from . import alerts, look, prefs, receive, receiver, release, saved  # noqa: E402
 from .window import Window, in_background  # noqa: E402
 
 APP_ID = "com.masonkimball.Hop"

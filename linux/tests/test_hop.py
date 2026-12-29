@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -232,6 +233,17 @@ class Rest(unittest.TestCase):
             history.add(text)
         history.remove("58")
         self.assertEqual((len(history.items), history.items[:3]), (49, ["55", "59", "57"]))
+
+    def test_clipboard_helper_chooses_x11_before_gtk(self):
+        # A stand-in for GTK, which says what it would have opened when it's first loaded.
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "gi.py"), "w") as file:
+                file.write("import os, sys\nprint(os.environ.get('GDK_BACKEND'))\nsys.exit()\n")
+            env = {**os.environ, "DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-0", "PYTHONPATH": os.pathsep.join([folder, *sys.path])}
+            env.pop("GDK_BACKEND", None)
+            for asked, wanted in (("clipboard", "x11"), ("background", "None")):
+                ran = subprocess.run([sys.executable, "-B", "-m", "hop", asked], env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(ran.stdout.strip(), wanted, ran.stderr)
 
     def test_watches_the_clipboard(self):
         found, came = [], threading.Event()

@@ -25,7 +25,7 @@ A version needs only the short list; the sections are for See Details.
 
 - Mini PC: send it files, read its apps’ logs, run commands you saved there, and hear when it goes offline
 - One clipboard on your Mac and mini PC, if you turn it on
-- Displays: brightness keys for your monitor, resolution and refresh rate, and switching its input
+- Displays: brightness keys for your monitor, and resolution and refresh rate
 - Hop for Ubuntu updates in one click and starts again by itself, and keeps commands, snippets and what you copy
 
 ### Mini PC
@@ -41,7 +41,11 @@ A version needs only the short list; the sections are for See Details.
 
 - New: The brightness keys can change the monitor the pointer is on. Turn it on in Settings ▸ Island; macOS asks for Accessibility
 - New: Change a display’s resolution and refresh rate, from the button beside its slider. It goes back by itself after 15 seconds unless you keep it
-- New: Switch a monitor to another input, for monitors that say which they have. Hop asks first, as only the monitor’s own buttons bring it back
+
+### Integrations
+
+- New: Umbra: open a project in it from Repos, and find its devices and workspaces in the search. A focus session can open a workspace, and the Mini PC page can open the mini’s web apps, and its SSH session if Umbra is your terminal. For a version of Umbra that takes links
+- New: Choose which terminal Hop opens folders in, in Settings: WezTerm, Umbra or Terminal
 
 ### Hop for Ubuntu
 

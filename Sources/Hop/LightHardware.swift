@@ -51,6 +51,10 @@ struct LightHardware: Sendable {
     var inputs: @Sendable (UInt32) async -> (now: UInt8?, all: [UInt8]) = { _ in (nil, []) }
     var show: @Sendable (_ input: UInt8, _ display: UInt32) async -> Bool = { _, _ in false }
 
+    /// Held back until it's been tried on a real monitor: a wrong switch leaves its screen blank.
+    /// Off, a monitor isn't asked which inputs it has either, so nothing about them shows.
+    static let switchesInputs = false
+
     static let real: LightHardware = {
         let lights = RealLights()
         return LightHardware(online: RealLights.online,
@@ -62,6 +66,7 @@ struct LightHardware: Sendable {
                              modes: { DisplayModes.find($0) },
                              use: { DisplayModes.use($0, on: $1, isKept: $2) },
                              inputs: { id in
+                                 guard switchesInputs else { return (nil, []) }
                                  // A piece at a time, so a slider being dragged gets its turn in between.
                                  var text: [UInt8] = [], tries = 0
                                  while text.count < 4096, tries < 4 {

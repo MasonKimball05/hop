@@ -40,6 +40,8 @@ final class LauncherModel {
         case color(PickedColor)
         /// What Sweep found to clean up.
         case sweep
+        /// Umbra's devices and workspaces.
+        case umbra
 
         /// The main search, or a command's page, which searches as if its word were typed.
         var isSearch: Bool {
@@ -82,6 +84,7 @@ final class LauncherModel {
             case .convert: "Convert"
             case .color: "Color"
             case .sweep: "Sweep"
+            case .umbra: "Umbra"
             }
         }
 
@@ -273,6 +276,10 @@ final class LauncherModel {
     @ObservationIgnored var copiedFile: () -> URL? = {
         (NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
     }
+    @ObservationIgnored var umbraFile = Umbra.defaultFile
+    @ObservationIgnored var umbra: Umbra.Links?
+    @ObservationIgnored var openUmbraBehind: (URL) -> Void = { LauncherModel.openInUmbra($0, behind: true) }
+    @ObservationIgnored var openUmbra: (URL?) -> Void = { LauncherModel.openInUmbra($0) }
     @ObservationIgnored var sweepFile = Sweep.defaultFile
     @ObservationIgnored var sweepTakesLinks: () -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: Sweep.scanLink) != nil }
     var eclipse: Eclipse.Session?
@@ -332,6 +339,7 @@ final class LauncherModel {
         case .convert(let file): "Convert \(file.lastPathComponent) to\u{2026}"
         case .color: "Copy it as\u{2026}"
         case .sweep: "Filter what Sweep found\u{2026}"
+        case .umbra: "Filter devices and workspaces\u{2026}"
         }
     }
 
@@ -355,6 +363,7 @@ final class LauncherModel {
         loadQuicklinks()
         Integrations.refresh()
         ExtensionStore.reload()
+        loadUmbra()
         if Integrations.isOn(.eclipse) { loadEclipse() } else { eclipse = nil; eclipseSaved = nil }
         updateSuggestions()
         refresh()
@@ -496,6 +505,7 @@ final class LauncherModel {
         case .convert(let file): convertChoiceRows(file)
         case .color(let color): colorRows(color)
         case .sweep: sweepRows()
+        case .umbra: umbraRows()
         case .extensionList(let command, _): extensionListRows(command)
         case .setAlias(let key, let title): aliasRows(key: key, title: title)
         case .setQuickKey(let key, let title): quickKeyRows(key: key, title: title)
@@ -591,6 +601,8 @@ final class LauncherModel {
                     otherNames: ["Color Picker", "Colour Picker", "Eyedropper"]) { $0.pickColor() },
             Command(name: "Sweep", subtitle: "What there is to clean up on this Mac; review it in Sweep", symbol: Self.sweepSymbol, needs: .sweep,
                     otherNames: ["Clean Up", "Cleaner", "Free Up Space", "Disk Space", "Storage"]) { $0.enter(.sweep) },
+            Command(name: "Umbra", subtitle: "Its devices and workspaces, opened there", symbol: Self.umbraSymbol, needs: .umbra,
+                    otherNames: ["Terminal", "SSH", "Workspaces"]) { $0.enter(.umbra) },
             Command(name: "Clipboard History", subtitle: "Search and paste recent copies", symbol: "doc.on.clipboard") { $0.enter(.clipboard) },
             Command(name: "Snippets", subtitle: "Saved text to paste, with {date} and {clipboard}", symbol: "text.quote") { $0.enter(.snippets) },
             Command(name: "Repos", subtitle: "Git projects in \(Repos.folderName): open in the right IDE, terminal, GitHub", symbol: "folder.badge.gearshape") { $0.enter(.repos) },
@@ -775,6 +787,7 @@ final class LauncherModel {
             out += leading
         }
         out += found + hiddenRows
+        out += umbraRows(for: text)
         out += eclipseRows.trailing
 
         // Always offer a web search for whatever was typed, last.

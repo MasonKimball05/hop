@@ -907,6 +907,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let space = model.focusSpace(for: label)
         startFocus(minutes: minutes, label: label, space: space)
         openApps(for: FocusSession(label: label, space: space?.name))
+        model.openUmbraWorkspace(forFocus: label)
     }
 
     private func startFocus(minutes: Int, label: String?, space: (name: String, returnTo: String?)?, planned: Int? = nil) {
