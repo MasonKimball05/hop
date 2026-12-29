@@ -3,11 +3,13 @@ runs it under Xvfb: window.py FOLDER-FOR-PICTURES. It opens and changes nothing:
 shows of other devices and apps is made up."""
 
 import os
+import shutil
 import sys
+import time
 import traceback
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from hop import app as hop, computer, eclipse, homebase, media, release, tailnet  # noqa: E402
+from hop import app as hop, computer, eclipse, homebase, media, release, saved, tailnet  # noqa: E402
 from gi.repository import GLib, Graphene, Gsk, Gtk  # noqa: E402
 
 FOLDER = sys.argv[1]
@@ -25,12 +27,21 @@ SPACES = [eclipse.Space("s1", "School", True), eclipse.Space("s2", "Home", False
 def picture(window, name):
     """Drawn again by GTK itself, so it's the same whatever the display is."""
     width, height = window.get_width(), window.get_height()
-    snapshot = Gtk.Snapshot()
-    Gtk.WidgetPaintable(widget=window).snapshot(snapshot, width, height)
+    # There's nothing to draw while it's being laid out, which takes longer on a busy computer.
+    until = time.monotonic() + 3
+    while True:
+        snapshot = Gtk.Snapshot()
+        Gtk.WidgetPaintable(widget=window).snapshot(snapshot, width, height)
+        node = snapshot.to_node()
+        if node or time.monotonic() > until:
+            break
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.01)
+    assert node, f"Nothing was drawn for {name}"
     drawing = Gsk.CairoRenderer()
     drawing.realize(None)
     try:
-        drawing.render_texture(snapshot.to_node(), Graphene.Rect().init(0, 0, width, height)).save_to_png(os.path.join(FOLDER, name + ".png"))
+        drawing.render_texture(node, Graphene.Rect().init(0, 0, width, height)).save_to_png(os.path.join(FOLDER, name + ".png"))
     finally:
         drawing.unrealize()
 
@@ -88,6 +99,63 @@ def steps(app):
     yield 300
     assert not window.is_behind and window.rows[0].value == "Stopped", [row.value for row in window.rows]
     window.bases, window.pointer = APPS, pointer
+    window.show_text("Web Log", "12:00:00  Listening on port 1\n12:00:05  GET /", "")
+    yield 700
+    picture(window, "log")
+    window.get_visible_dialog().close()
+    yield 400
+    # In this test's own folder.
+    saved.put("commands", "Say Hello", "echo hello")
+    window.go("commands")
+    yield 250
+    assert titles() == ["Say Hello", "New Command…"], titles()
+    picture(window, "commands")
+    shown = []
+    real, window.show_text = window.show_text, lambda *words: shown.append(words)
+    window.act(0)
+    yield 1500
+    window.show_text = real
+    assert shown == [("Say Hello", "hello", "Done")] and not window.is_working, shown
+    window.edit_saved("commands", window.commands[0])
+    yield 600
+    picture(window, "edit")
+    window.get_visible_dialog().close()
+    yield 400
+    saved.put("snippets", "Shrug", "¯\\_(ツ)_/¯")
+    window.go("snippets")
+    yield 250
+    window.act(0)
+    assert titles() == ["Shrug", "New Snippet…"], titles()
+    window.go("clipboard")
+    yield 250
+    # Off until you turn it on. Added by hand: this desktop's clipboard is left alone.
+    assert titles() == ["Keep What You Copy"] and not app.clip_watcher.is_on, titles()
+    window.prefs["keeps_clipboard"] = True
+    app.copied("one")
+    app.copied("two\nlines")
+    yield 250
+    assert titles() == ["two lines", "one", "Clear All"], titles()
+    picture(window, "clipboard")
+    window.act(2)
+    yield 250
+    assert titles() == ["Nothing yet"], titles()
+    window.prefs["keeps_clipboard"] = False
+    app.sync_clipboard()
+    # Updating, without downloading or installing anything: canceled, refused, then done.
+    newer = release.Release("99.0", "https://example.com/hop.deb", "")
+    started, terminals = [], []
+    kept = (release.download, app.start_again, window.in_terminal)
+    release.download = lambda newer, folder: (os.path.join(folder, "hop.deb"), "")
+    app.start_again, window.in_terminal = started.append, terminals.append
+    for code in (release.CANCELED, release.CANT_ASK, 0):
+        window.install = lambda path, code=code: code
+        window.update(newer)
+        yield 600
+        assert not window.is_working, code
+    if shutil.which("pkexec"):
+        assert len(terminals) == 1 and started == [[]], (terminals, started)
+    release.download, app.start_again, window.in_terminal = kept
+    del window.install
     window.go("eclipse")
     yield 250
     assert titles() == ["School", "Home", "Example Domain", "Another Page"], titles()

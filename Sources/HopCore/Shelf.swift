@@ -12,13 +12,13 @@ public enum Shelf {
     }
 
     /// What can be done with what's dragged onto the island.
-    public enum Drop: String, CaseIterable, Sendable { case keep, convert, ask }
+    public enum Drop: String, CaseIterable, Sendable { case keep, convert, ask, send }
 
     /// A single file can be converted or asked about, if it's a kind that can; a folder or
-    /// several files can only be kept.
-    public static func drops(count: Int, canConvert: Bool, canAsk: Bool) -> [Drop] {
-        guard count == 1 else { return count > 0 ? [.keep] : [] }
-        return [.keep] + (canConvert ? [.convert] : []) + (canAsk ? [.ask] : [])
+    /// several files can only be kept, or the files sent to your mini PC.
+    public static func drops(count: Int, canConvert: Bool, canAsk: Bool, canSend: Bool = false) -> [Drop] {
+        guard count > 0 else { return [] }
+        return [.keep] + (count == 1 && canConvert ? [.convert] : []) + (count == 1 && canAsk ? [.ask] : []) + (canSend ? [.send] : [])
     }
 
     /// Which of `count` side by side `x` is on, in a shape `width` wide.

@@ -25,10 +25,16 @@ DEVELOPER_ID ?= $(shell security find-identity -v -p codesigning 2>/dev/null | a
 # API key (NOTARY_KEY=path/to/key.p8 NOTARY_KEY_ID=… NOTARY_ISSUER=…), as CI does.
 NOTARY_AUTH = $(if $(NOTARY_PROFILE),--keychain-profile "$(NOTARY_PROFILE)",--key "$(NOTARY_KEY)" --key-id "$(NOTARY_KEY_ID)" --issuer "$(NOTARY_ISSUER)")
 
-.PHONY: test app dist deb notarized dmg install dev run clean
+.PHONY: test app dist deb mini mini-test mini-try notarized dmg install dev run clean
 
+# `make mini test` is the mini PC's tests, once it's installed there.
+ifneq ($(filter mini,$(MAKECMDGOALS)),)
+test: mini-test
+mini-test: mini
+else
 test:
 	swift test --scratch-path $(BUILD)
+endif
 
 # Wraps the release binary in a .app bundle and signs it.
 app:
@@ -55,6 +61,25 @@ deb:
 	mkdir -p $(CACHE)
 	sips -s format png -z 256 256 Resources/Hop.icns --out $(CACHE)/hop.png >/dev/null
 	linux/build-deb.py $(VERSION) $(CACHE)/hop.png $(CACHE)
+
+# Builds that and installs it on the mini PC over SSH, as root, which has to let this Mac's
+# key in. Another computer: `make mini MINI=its-ssh-name`. Then Hop there starts, or starts
+# again as the new one: from its desktop's own session, so it has to be logged in.
+MINI ?= mini
+DEB   = hop-launcher_$(VERSION)_all.deb
+mini: deb
+	scp "$(CACHE)/$(DEB)" "$(MINI):/tmp/"
+	ssh "root@$(MINI)" 'dpkg -i /tmp/$(DEB)'
+	@ssh "$(MINI)" 'systemctl --user show-environment | grep -q ^WAYLAND_DISPLAY= && systemd-run --user --quiet --collect -p KillMode=process /usr/bin/hop background' \
+		&& echo "Hop $(VERSION) is on $(MINI), and open" || echo "Hop $(VERSION) is on $(MINI). Open it there once you're logged in"
+
+# Tests what's installed there, and says how it's doing. `make mini test` installs it first.
+mini-test:
+	@linux/on-mini.py "$(MINI)" "$(VERSION)"
+
+# The same tests on what's here, without installing it.
+mini-try:
+	@linux/on-mini.py "$(MINI)" checkout
 
 # Hop.zip signed with Developer ID, notarized by Apple and stapled: it opens on any Mac
 # without a warning. On a rejection, prints Apple's log of what was wrong.

@@ -167,6 +167,7 @@ class Settings(Panel):
         background = []
         for key, title, about, changed in (("alerts", "Say When Something’s Wrong", "A service or homebase app fails, the disk is almost full, it runs hot, or it needs a restart", lambda: window.get_application().look_around()),
                                            ("receives", "Receive Files by Themselves", "What your devices send goes into Downloads as it comes, with a notification", lambda: window.get_application().sync_receiver()),
+                                           ("keeps_clipboard", "Keep What You Copy", "The last 50 texts, under Clipboard, until Hop quits. Not what a password manager marks as private", lambda: window.get_application().sync_clipboard()),
                                            ("looks_for_new", "Look for New Versions of Hop", "Asks GitHub once a day, and tells you", lambda: window.get_application().look_for_newer())):
             row = Adw.SwitchRow(title=title, subtitle=about, active=window.prefs[key])
             row.connect("notify::active", lambda row, _, key=key, changed=changed: (window.prefs.__setitem__(key, row.get_active()), changed()))

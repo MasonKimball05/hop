@@ -308,6 +308,7 @@ struct LauncherView: View {
         case .command: "Escape goes back to the search"
         case .convert: "The original is never changed"
         case .color: "Return copies it"
+        case .umbra: "From Umbra\u{2019}s own list"
         case .sweep: "Sweep does the cleaning, after you\u{2019}ve looked it over"
         case .extensionList(let command, _): "From the \(command.extensionName) extension"
         }

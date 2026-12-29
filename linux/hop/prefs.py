@@ -5,7 +5,7 @@ import os
 
 
 class Prefs:
-    USUAL = {"theme": "sunset", "minutes": 25, "asked_shortcut": False, "alerts": True, "receives": True, "looks_for_new": True, "told_version": "", "ssh_names": {}}
+    USUAL = {"theme": "sunset", "minutes": 25, "asked_shortcut": False, "alerts": True, "receives": True, "looks_for_new": True, "keeps_clipboard": False, "told_version": "", "ssh_names": {}}
 
     def __init__(self, folder):
         self.folder = folder

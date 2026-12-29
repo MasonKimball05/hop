@@ -145,13 +145,14 @@ import Testing
     }
 
     @Test func backgroundChildHoldingThePipes() async throws {
-        let command = try command("#!/bin/sh\nsleep 4 &\necho hi\n", id: "hop-test-background")
+        let command = try command("#!/bin/sh\nsleep 20 &\necho hi\n", id: "hop-test-background")
         defer { cleanUp(command) }
         let started = Date.now
         let result = await ExtensionRunner.run(command, argument: nil)
         #expect(result.succeeded)
         #expect(result.output == "hi\n")
-        #expect(Date.now.timeIntervalSince(started) < 2)
+        // Not the 20 it would wait for the sleep; a busy computer can take a few.
+        #expect(Date.now.timeIntervalSince(started) < 12)
     }
 
     @Test func tooMuchOutput() async throws {

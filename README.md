@@ -8,7 +8,7 @@ Press **⌥ Space**, type, press **Return**.
 **[See it in pictures: a walk through Hop](walkthrough.md)**
 
 Hop works on its own. It also works with a few other apps and servers (Daybook, Eclipse,
-a shelf library, Job Tracker, homebase, Wort, Sweep), and each one's commands appear only when it's on
+a shelf library, Job Tracker, homebase, Wort, Sweep, Umbra), and each one's commands appear only when it's on
 the Mac: Settings ▸ Integrations lists the ones Hop found, each with an off switch.
 
 The first time it runs, **Welcome to Hop** goes through five steps: what Ask Claude needs
@@ -153,8 +153,12 @@ unexpectedly, it offers to report that the next time it opens.
     free space, and its processes, services and Docker containers. Hop runs one read-only script
     there over SSH every few seconds while the page is open, and every five minutes to say when
     something's wrong (Settings can turn that off). You can start, stop or restart your own services,
-    containers and [homebase](https://github.com/MasonKimball05/homebase)'s apps there, and send it
-    your clipboard; Hop asks before it stops or restarts anything. It uses your SSH key, never a
+    containers and [homebase](https://github.com/MasonKimball05/homebase)'s apps there, read those apps'
+    logs and when they were last backed up, and run commands you saved in Hop there. Send it your
+    clipboard, or files: drop them on the island and choose **To Mini PC**, and they land in its
+    Downloads, never over another file. **Shared Clipboard** (Settings ▸ Island, off at first)
+    keeps one SSH connection open so text copied on either can be pasted on the other, except what a
+    password manager marks as private. Hop says when it goes offline, and when it's back. Hop asks before it stops or restarts anything. It uses your SSH key, never a
     password, and only goes to a computer you've connected to before: run `ssh name@minipc.local`
     once first. [Setting one up](linux/README.md#from-your-mac) has the steps.
   - **Displays**, in Controls: sliders for the built-in display, the keyboard light, and each
@@ -162,7 +166,10 @@ unexpectedly, it offers to report that the next time it opens.
     menus), with its volume when it offers that, and contrast on a right-click. **All Displays** moves
     them together. Night Shift, True Tone and Dark Mode switch there too, and levels can be saved as
     Day, Evening, Night or Focus, with shortcuts, or for focus sessions (right-click one). The
-    sliders keep up with the keys. macOS has no public way to do this, so an update to it
+    sliders keep up with the keys, and the brightness keys can change the monitor the pointer is on
+    (Settings ▸ Island, off at first; needs Accessibility). The button beside a slider has the
+    display's resolution and refresh rate, which go back after 15 seconds unless you keep them.
+    macOS has no public way to do this, so an update to it
     could take a slider away until Hop catches up.
   - **Timer, System, Disks and Keep Awake** have pages of their own.
   - **Screen Tools** (copy text, ask about an area, explain text, search menus, pick a color, and
@@ -262,7 +269,7 @@ unexpectedly, it offers to report that the next time it opens.
   Snippets, type a name and press Return to save what's on the clipboard.
 - **Repos** (`repo hop`): the git projects in your projects folder (found by itself, or
   set in Settings) with branch and uncommitted/unpushed counts. Open one in the IDE that fits it (Xcode for Swift,
-  GoLand for Go, PyCharm for Python, IntelliJ for Java, VS Code otherwise), WezTerm,
+  GoLand for Go, PyCharm for Python, IntelliJ for Java, VS Code otherwise), your terminal (WezTerm, Umbra or Terminal, chosen in Settings),
   GitHub Desktop, Finder or GitHub. Its actions also show the current branch's pull
   request with its checks, and the latest CI run, through `gh` when it's signed in.
 - **Ports** (`port 3000`): what's listening, and quit it.
@@ -295,6 +302,11 @@ unexpectedly, it offers to report that the next time it opens.
     ⌘K ▸ **Save to Wort** adds the pair to Wort in the background.
   - **Sweep** (my cleanup app) shows what its last scan found, by section, and opens it
     there. Choosing and cleaning are always done in Sweep.
+  - **Umbra** (my terminal app, once it's a version that takes links) lists its devices and saved
+    workspaces and opens them there; the main search finds them by name. **Repos** has **Open in
+    Umbra** too. When Umbra lists your mini PC, the Mini PC page opens homebase's apps in your browser
+    through it, and with Umbra as your terminal, the SSH session too. Settings ▸ Integrations can have
+    focus sessions open a workspace.
   - **Daybook** ([my calendar app](https://github.com/MasonKimball05/Daybook)) shows today's
     events, tasks due and countdowns; Return on a task checks it off. With nothing typed,
     the next event is at the top. Type `task call mom friday 3pm`, `event coffee thu 2pm`,

@@ -9,7 +9,7 @@ import urllib.parse
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import alerts, computer, eclipse, files, home, homebase, look, media, panels, release, search, shortcut, tailnet, units
+from . import alerts, computer, eclipse, files, home, homebase, look, media, panels, release, saved, search, shortcut, tailnet, units
 
 MOST = 60
 
@@ -35,11 +35,11 @@ def in_background(work, done):
     threading.Thread(target=go, daemon=True).start()
 
 
-def run(command, done, wait=60):
+def run(command, done, wait=60, folder=None):
     """`done` gets whether a command worked, what it said, and what went wrong."""
     def work():
         try:
-            result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=wait, stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=wait, stdin=subprocess.DEVNULL, cwd=folder, env=dict(os.environ) if folder else {**os.environ, "LC_ALL": "C"})
             return result.returncode == 0, result.stdout, result.stderr.strip()
         except subprocess.TimeoutExpired:
             return False, "", "It took too long"
@@ -50,7 +50,7 @@ def run(command, done, wait=60):
 
 class Window(Adw.ApplicationWindow):
     # What each list page is called, and what its search field says.
-    LISTS = {"processes": "Processes", "services": "Services", "containers": "Containers", "homebase": "homebase", "devices": "Devices", "device": "", "files": "Files", "eclipse": "Eclipse"}
+    LISTS = {"processes": "Processes", "services": "Services", "containers": "Containers", "homebase": "homebase", "devices": "Devices", "device": "", "files": "Files", "eclipse": "Eclipse", "commands": "Commands", "snippets": "Snippets", "clipboard": "Clipboard"}
     PANELS = {"controls": "Controls", "timer": "Timer", "settings": "Settings"}
 
     def __init__(self, app):
@@ -65,6 +65,9 @@ class Window(Adw.ApplicationWindow):
         self.trouble, self.said, self.looking, self.awake = {}, {}, set(), 0
         # What's been found out at least once, what to look for again, and whether the list is behind.
         self.known, self.again, self.is_behind = set(), {}, False
+        # How many of your commands, or an update, are going.
+        self.working = 0
+        self.commands, self.snippets = saved.load("commands"), saved.load("snippets")
         self.looked_at_files = -1000
 
         self.back = look.button("Back", self.go_back, icon="go-previous-symbolic")
@@ -114,6 +117,10 @@ class Window(Adw.ApplicationWindow):
         self.connect("unmap", lambda _: self.stop())
         self.timer, self.ticks = None, 0
 
+    @property
+    def is_working(self):
+        return self.working > 0
+
     # MARK: Coming and going
 
     def start(self):
@@ -157,6 +164,8 @@ class Window(Adw.ApplicationWindow):
             self.look_for("eclipse", eclipse.look)
         elif page in ("devices", "homebase"):
             self.ask_around()
+        elif page in ("commands", "snippets"):
+            setattr(self, page, saved.load(page))
         self.fill(top=True)
 
     def go_back(self):
@@ -281,6 +290,7 @@ class Window(Adw.ApplicationWindow):
             found.append(("devices", "Devices", "network-workgroup-symbolic", f"{sum(one.is_online for one in self.devices if not one.is_me)} on"))
         if self.eclipse is not None:
             found.append(("eclipse", "Eclipse", "web-browser-symbolic", f"{len(self.tabs)} tabs" if len(self.tabs) != 1 else "1 tab"))
+        found += [("commands", "Commands", "system-run-symbolic", ""), ("snippets", "Snippets", "document-edit-symbolic", ""), ("clipboard", "Clipboard", "edit-paste-symbolic", "")]
         found += [("files", "Files", "folder-symbolic", ""), ("timer", "Timer", "alarm-symbolic", going), ("controls", "Controls", "preferences-other-symbolic", "")]
         return [(key, title, icon, detail, lambda key=key: self.go(key)) for key, title, icon, detail in found] + [
             ("updates", "Updates", "software-update-available-symbolic", self.updates_words(), self.open_updates),
@@ -308,6 +318,7 @@ class Window(Adw.ApplicationWindow):
                   Row("sleep", "Sleep", "", "weather-clear-night-symbolic", self.sleep, "Hop"), Row("quit", "Quit Hop", "", "application-exit-symbolic", self.get_application().quit, "Hop")]
         found += [Row("device:" + one.id, one.name, one.kind, one.icon, lambda one=one: self.show_device(one), "Device") for one in self.devices or [] if not one.is_me]
         found += [self.base_row(one) for one in self.bases or []]
+        found += [self.command_row(one) for one in self.commands] + [self.snippet_row(one) for one in self.snippets]
         rows += search.best(text, found, lambda row: row.title, self.prefs.used)[:12]
         rows += [self.tab_row(one) for one in self.tabs or [] if len(text) > 1 and text.casefold() in f"{one.title} {one.url}".casefold()][:5]
         rows += [self.file_row(path) for path in files.matches(text, self.paths or [])]
@@ -334,9 +345,43 @@ class Window(Adw.ApplicationWindow):
         return [Row(one.name, one.name, one.image, None, None, one.status, one.state in ("dead", "restarting"), self.changes("container", one.name, one.name, one.can_stop), one.state == "running") for one in found[:MOST]]
 
     def base_row(self, one):
-        words = [computer.size(one.memory) if one.is_running and one.memory else "", f"restarted {one.restarts} times" if one.restarts else ""]
-        return Row("base:" + one.name, one.title, " · ".join(word for word in words if word), "go-home-symbolic", (lambda: self.link(one.url)) if one.url and one.is_running else None, one.state.capitalize(), not one.is_running,
-                   self.changes("homebase", one.name, one.title, one.can_stop) if one.state != "external" else [], one.is_running)
+        words = [computer.size(one.memory) if one.is_running and one.memory else "", f"restarted {one.restarts} times" if one.restarts else "", one.backup_words()]
+        return Row("base:" + one.name, one.title, " · ".join(word for word in words if word), "go-home-symbolic", (lambda: self.link(one.url)) if one.url and one.is_running else None, one.state.capitalize(), not one.is_running or bool(one.backup_problem),
+                   ([("text-x-generic-symbolic", "Log", lambda: self.show_log(one))] + self.changes("homebase", one.name, one.title, one.can_stop)) if one.state != "external" else [], one.is_running)
+
+    def command_row(self, one):
+        return Row("command:" + one.id, one.name, one.text.replace("\n", " ")[:200], "system-run-symbolic", lambda: self.run_command(one), "Command" if self.page is None else "", buttons=self.saved_buttons("commands", one) if self.page else [])
+
+    def snippet_row(self, one):
+        return Row("snippet:" + one.id, one.name, one.text.replace("\n", " ")[:200], "document-edit-symbolic", lambda: self.copy_snippet(one), "Snippet" if self.page is None else "", buttons=self.saved_buttons("snippets", one) if self.page else [])
+
+    def clip_rows(self, text):
+        app = self.get_application()
+        if not self.prefs["keeps_clipboard"]:
+            return [Row("keep", "Keep What You Copy", "The last 50 texts, only until Hop quits. Not what a password manager marks as private", "edit-paste-symbolic", self.keep_clips)]
+        rows = [Row(f"clip:{one}", " ".join(one[:300].split()), f"{len(one)} letters, {one.strip().count(chr(10)) + 1} lines" if "\n" in one.strip() else "", "edit-paste-symbolic", lambda one=one: self.copy(one),
+                    buttons=[("user-trash-symbolic", "Remove", lambda one=one: (app.clips.remove(one), self.fill()))]) for one in app.clips.items if text in one.casefold()]
+        if text:
+            return rows
+        return rows + [Row("clear", "Clear All", "Forgets these, and leaves what’s copied now", "edit-clear-all-symbolic", self.clear_clips)] if rows else [Row("none", "Nothing yet", "What you copy from now on shows up here", "edit-paste-symbolic", lambda: None)]
+
+    def keep_clips(self):
+        self.prefs["keeps_clipboard"] = True
+        self.get_application().sync_clipboard()
+        self.fill()
+
+    def clear_clips(self):
+        self.get_application().clips.items = []
+        self.fill()
+
+    def saved_buttons(self, kind, one):
+        return [("document-edit-symbolic", "Edit", lambda: self.edit_saved(kind, one)), ("user-trash-symbolic", "Remove…", lambda: self.remove_saved(kind, one))]
+
+    def saved_rows(self, kind, text):
+        make = self.command_row if kind == "commands" else self.snippet_row
+        rows = [make(one) for one in getattr(self, kind) if text in f"{one.name} {one.text}".casefold()]
+        new = ("New Command…", "One you run often. Hop on your Mac can run it here too") if kind == "commands" else ("New Snippet…", "Text to copy. {date}, {time} and {clipboard} are filled in")
+        return rows + ([] if text else [Row("new", *new, "list-add-symbolic", lambda: self.edit_saved(kind))])
 
     def tab_row(self, one):
         return Row("tab:" + one.id, one.title or one.url, one.space or urllib.parse.urlsplit(one.url).netloc, "web-browser-symbolic", lambda: self.show_tab(one), "Tab",
@@ -405,7 +450,7 @@ class Window(Adw.ApplicationWindow):
             return
         self.stack.set_visible_child_name("list")
         make = {None: self.everything, "processes": self.process_rows, "services": self.service_rows, "containers": self.container_rows, "homebase": lambda text: [self.base_row(one) for one in self.bases or [] if text in one.title.casefold()],
-                "devices": self.device_list, "device": self.device_rows, "files": self.file_rows, "eclipse": self.eclipse_rows}[self.page]
+                "devices": self.device_list, "device": self.device_rows, "files": self.file_rows, "eclipse": self.eclipse_rows, "commands": lambda text: self.saved_rows("commands", text), "snippets": lambda text: self.saved_rows("snippets", text), "clipboard": self.clip_rows}[self.page]
         self.rows = make(text if self.page is None else text.casefold())
         what = {"files": "paths", "homebase": "bases"}.get(self.page, self.page)
         is_waiting = not self.rows and not text and not self.trouble.get(self.page) and what not in self.known
@@ -498,8 +543,8 @@ class Window(Adw.ApplicationWindow):
     # MARK: A newer Hop
 
     def ask_to_update(self, newer):
-        ask = Adw.AlertDialog(heading=f"Get Hop {newer.version}?", body=f"You have {release.VERSION}. Hop downloads it from GitHub into Downloads and opens a terminal, which asks for your password to install it. Then open Hop again.")
-        for key, name in (("no", "Not Now"), ("page", "What’s New"), ("yes", "Download")):
+        ask = Adw.AlertDialog(heading=f"Get Hop {newer.version}?", body=f"You have {release.VERSION}. Hop downloads it from GitHub and Ubuntu asks for your password to install it. Then Hop starts again by itself.")
+        for key, name in (("no", "Not Now"), ("page", "What’s New"), ("yes", "Update")):
             ask.add_response(key, name)
         ask.set_response_appearance("yes", Adw.ResponseAppearance.SUGGESTED)
         ask.set_close_response("no")
@@ -510,10 +555,40 @@ class Window(Adw.ApplicationWindow):
         def done(answer):
             path, problem = answer
             if not path:
+                self.working -= 1
                 return self.say(f"Couldn’t download it: {problem}")
-            self.in_terminal(release.install(path))
+            if not shutil.which("pkexec"):
+                self.working -= 1
+                return self.in_terminal(release.install(path))
+            self.say("Ubuntu asks for your password, then installs it")
+            in_background(lambda: self.install(path), lambda code: self.installed(newer, path, code))
+        if self.is_working:
+            return self.say("Hop is still busy with something you started")
+        self.working += 1
         self.say(f"Downloading Hop {newer.version}…")
         in_background(lambda: release.download(newer, self.downloads()), done)
+
+    @staticmethod
+    def install(path):
+        try:
+            return subprocess.run(release.install_here(path), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"}).returncode
+        except OSError:
+            return release.CANT_ASK
+
+    def installed(self, newer, path, code):
+        self.working -= 1
+        app = self.get_application()
+        if code == release.CANCELED:
+            return self.say("Not updated. Hop asks again tomorrow")
+        if code:
+            # A terminal says why, and can ask for the password by itself.
+            self.say("Ubuntu couldn’t install it that way, so a terminal tries")
+            return self.in_terminal(release.install(path))
+        app.newer = None
+        self.first.fill()
+        if app.is_busy:
+            return self.say(f"Hop {newer.version} is installed. It starts once your timer or Keep Awake is over")
+        app.start_again([])
 
     def downloads(self):
         return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or self.home
@@ -553,6 +628,86 @@ class Window(Adw.ApplicationWindow):
     def copy(self, text):
         self.get_clipboard().set(text)
         self.say("Copied")
+
+    # MARK: What you've saved, and logs
+
+    def show_text(self, title, text, about=""):
+        """Something long to read: a log, or what a command said."""
+        words = Gtk.TextView(editable=False, cursor_visible=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12, right_margin=12, top_margin=10, bottom_margin=10)
+        words.get_buffer().set_text(text)
+        scroll = Gtk.ScrolledWindow(child=words, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        bar = Adw.HeaderBar(title_widget=Adw.WindowTitle(title=title, subtitle=about))
+        view = Adw.ToolbarView(content=scroll)
+        view.add_top_bar(bar)
+        sheet = Adw.Dialog(title=title, child=view, content_width=760, content_height=540)
+        bar.pack_start(look.button("Copy", lambda: self.copy(text), icon="edit-copy-symbolic"))
+        sheet.present(self)
+        # The newest is at the end.
+        GLib.timeout_add(150, lambda: words.scroll_to_iter(words.get_buffer().get_end_iter(), 0, False, 0, 0) and False)
+
+    def show_log(self, one):
+        def done(text):
+            if text is None:
+                return self.say("homebase didn’t answer")
+            self.show_text(f"{one.title} Log", text or "It hasn’t said anything since homebase started", f"Last backup failed: {one.backup_problem}" if one.backup_problem else "")
+        in_background(lambda: homebase.logs(one.name), done)
+
+    def run_command(self, one):
+        def done(worked, said, problem):
+            self.working -= 1
+            text = "\n".join(part for part in (said.strip(), problem) if part)
+            if not self.get_visible():
+                return self.get_application().command_done(one.name, worked)
+            self.show_text(one.name, text[-200_000:] or "It said nothing", "Done" if worked else "It didn’t work") if text or not worked else self.say(f"{one.name} is done")
+        self.working += 1
+        self.say(f"Running {one.name}…")
+        run(saved.shell(one.text), done, wait=600, folder=self.home)
+
+    def copy_snippet(self, one):
+        if "{clipboard}" not in one.text:
+            return self.copy(saved.filled(one.text))
+
+        def done(board, answer):
+            try:
+                copied = board.read_text_finish(answer) or ""
+            except GLib.Error:
+                copied = ""
+            self.copy(saved.filled(one.text, copied))
+        self.get_clipboard().read_text_async(None, done)
+
+    def edit_saved(self, kind, one=None):
+        is_command = kind == "commands"
+        name = Adw.EntryRow(title="Name", text=one.name if one else "")
+        words = Gtk.TextView(monospace=is_command, wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=10, right_margin=10, top_margin=8, bottom_margin=8, accepts_tab=False)
+        words.get_buffer().set_text(one.text if one else "")
+        words.update_property([Gtk.AccessibleProperty.LABEL], ["Command" if is_command else "Text"])
+        scroll = Gtk.ScrolledWindow(child=words, height_request=130, width_request=380, css_classes=["card"])
+        group = Adw.PreferencesGroup()
+        group.add(name)
+        ask = Adw.AlertDialog(heading=("Edit " if one else "New ") + ("Command" if is_command else "Snippet"), extra_child=look.box(group, scroll, space=12),
+                              body="Runs in your home folder, as if you typed it in a terminal. Don’t put passwords in it." if is_command else "")
+        ask.add_response("no", "Cancel")
+        ask.add_response("yes", "Save")
+        ask.set_response_appearance("yes", Adw.ResponseAppearance.SUGGESTED)
+        ask.set_close_response("no")
+
+        def answered(_, said):
+            if said != "yes":
+                return
+            buffer = words.get_buffer()
+            if not saved.put(kind, name.get_text(), buffer.get_text(*buffer.get_bounds(), False), one.id if one else None):
+                return self.say("It needs a name and something in it")
+            setattr(self, kind, saved.load(kind))
+            self.fill()
+        ask.connect("response", answered)
+        ask.present(self)
+
+    def remove_saved(self, kind, one):
+        def go():
+            saved.remove(kind, one.id)
+            setattr(self, kind, saved.load(kind))
+            self.fill()
+        self.ask(f"Remove {one.name}?", "It can’t be brought back.", "Remove", go)
 
     # MARK: Your devices
 

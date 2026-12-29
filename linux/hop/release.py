@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import urllib.request
 from dataclasses import dataclass
 
@@ -94,3 +95,21 @@ def download(release, folder):
 def install(path):
     """For a terminal: apt asks for your password there, and Hop never sees it."""
     return ["sh", "-c", INSTALL, "hop", path]
+
+
+def install_here(path):
+    """The same without a terminal: Ubuntu's own window asks for your password."""
+    return ["pkexec", "/usr/bin/apt-get", "-y", "-o", "DPkg::Lock::Timeout=120", "install", os.path.abspath(path)]
+
+
+# What pkexec ends with when you cancel, and when there's nothing to ask you with.
+CANCELED, CANT_ASK = 126, 127
+
+
+def is_whole():
+    """Whether Hop's package is there and finished, not in the middle of an update."""
+    try:
+        found = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status}", "hop-launcher"], capture_output=True, text=True, timeout=5)
+        return found.stdout == "installed"
+    except (OSError, subprocess.TimeoutExpired):
+        return False

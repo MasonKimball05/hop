@@ -31,8 +31,8 @@ enum Shell {
     }
 
     /// What a tool printed, however it ended, without its error messages unless you want them. One that's still
-    /// going after `timeout` seconds is stopped; -1 when it couldn't be started. `input` is what it reads.
-    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], withErrors: Bool = false, input: Data? = nil, timeout: Double) async -> (status: Int32, text: String) {
+    /// going after `timeout` seconds is stopped; -1 when it couldn't be started. `input` is what it reads, or `inputFile` for one too big to hold.
+    static func output(_ tool: String, _ arguments: [String], environment: [String: String] = [:], withErrors: Bool = false, input: Data? = nil, inputFile: URL? = nil, timeout: Double) async -> (status: Int32, text: String) {
         await Task.detached {
             let process = Process(), pipe = Pipe()
             process.executableURL = URL(filePath: tool)
@@ -41,7 +41,10 @@ enum Shell {
             process.standardOutput = pipe
             if withErrors { process.standardError = pipe } else { process.standardError = FileHandle.nullDevice }
             let typed = input.map { _ in Pipe() }
-            if let typed { process.standardInput = typed } else { process.standardInput = FileHandle.nullDevice }
+            if let typed { process.standardInput = typed } else if let inputFile {
+                guard let file = try? FileHandle(forReadingFrom: inputFile) else { return (-1, "") }
+                process.standardInput = file
+            } else { process.standardInput = FileHandle.nullDevice }
             guard (try? process.run()) != nil else { return (-1, "") }
             let id = process.processIdentifier
             let stop = DispatchWorkItem { kill(id, SIGKILL) }

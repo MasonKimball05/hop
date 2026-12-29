@@ -32,6 +32,8 @@ struct IslandSettings: View {
     @AppStorage(MiniPCWatcher.newsKey) private var miniPCNews = true
     @AppStorage(NotificationWatcher.onKey) private var notifications = true
     @AppStorage(ClaudeWatcher.newsKey) private var claudeNews = true
+    @AppStorage(ClipboardShare.key) private var sharesClipboard = false
+    @AppStorage(BrightnessKeys.key) private var brightnessKeys = false
     @State private var isAllowed = AXIsProcessTrusted()
     @State private var quiet: Set<String> = []
     @State private var notKept: [NotificationRule] = []
@@ -123,9 +125,31 @@ struct IslandSettings: View {
                         if MiniPC.cleaned(miniPC) != nil {
                             Toggle(isOn: $miniPCNews) {
                                 Text("Say when something\u{2019}s wrong there")
-                                Text("A service or homebase app fails, the disk is almost full, it runs hot, or it needs a restart. Hop looks every five minutes for this.")
+                                Text("It goes offline, a service, homebase app or backup fails, the disk is almost full, it runs hot, or it needs a restart. Hop looks every five minutes for this.")
                             }
                         }
+                    }
+                    if MiniPC.cleaned(miniPC) != nil {
+                        Section("Shared Clipboard") {
+                            Toggle(isOn: $sharesClipboard) {
+                                Text("Use one clipboard on this Mac and your mini PC")
+                                Text("Text you copy on one can be pasted on the other, over SSH. Not what a password manager marks as private, but anything else you copy goes, so turn this on only if you trust everyone who uses the mini PC.")
+                            }
+                            switch ClipboardShare.shared.state {
+                            case .off: EmptyView()
+                            case .on: note("Connected.")
+                            case .connecting: note("Connecting\u{2026}")
+                            case .waiting: note("Not connected. Hop tries again every half minute. Someone has to be logged in to the desktop there.")
+                            case .needsHop: note("This needs Hop 1.10 or later on the mini PC.")
+                            }
+                        }
+                    }
+                    Section("Displays") {
+                        Toggle(isOn: $brightnessKeys) {
+                            Text("Brightness keys change the monitor the pointer is on")
+                            Text("For external monitors Hop can change. On the built-in display they do what they always did.")
+                        }
+                        if brightnessKeys, !isAllowed { note("Allow Hop under Privacy & Security \u{25B8} Accessibility for this to work.") }
                     }
                     Section("Notifications") {
                         Toggle(isOn: $notifications) {
@@ -158,7 +182,15 @@ struct IslandSettings: View {
         }
         .formStyle(.grouped)
         .onAppear(perform: load)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isAllowed = AXIsProcessTrusted() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard isAllowed != AXIsProcessTrusted() else { return }
+            isAllowed.toggle()
+            changed()
+        }
+        .onChange(of: brightnessKeys) {
+            if brightnessKeys, !isAllowed { Paster.requestPermission() }
+            changed()
+        }
         // Chosen on the island, which can be open at the same time.
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
             let now = NotificationWatcher.notKept()
@@ -166,6 +198,9 @@ struct IslandSettings: View {
         }
         .onChange(of: MiniPC.cleaned(miniPC) == nil) { load(); changed() }
         .onChange(of: miniPCNews) { changed() }
+        .onChange(of: sharesClipboard) { changed() }
+        // Another address, not only one or none.
+        .onChange(of: MiniPC.cleaned(miniPC)) { if sharesClipboard { changed() } }
         .onChange(of: [isOn, hides, fits, media, opensForFiles, claude, github, notifications, lowBattery]) { changed() }
     }
 

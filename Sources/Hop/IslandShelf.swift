@@ -113,6 +113,7 @@ extension Shelf.Drop {
         case .keep: "Keep Here"
         case .convert: "Convert"
         case .ask: "Ask Claude"
+        case .send: "To Mini PC"
         }
     }
 
@@ -121,6 +122,7 @@ extension Shelf.Drop {
         case .keep: "tray.and.arrow.down"
         case .convert: "arrow.triangle.2.circlepath"
         case .ask: "sparkles"
+        case .send: "server.rack"
         }
     }
 }

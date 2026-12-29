@@ -214,6 +214,47 @@ import Testing
         #expect(!model.rows.contains { $0.id == "sweep-scan" })
     }
 
+    @Test func opensFoldersInTheTerminalYouChose() {
+        #expect(TerminalApp.current(chosen: nil) { _ in true } == .wezterm && TerminalApp.current(chosen: "umbra") { _ in true } == .umbra)
+        #expect(TerminalApp.current(chosen: nil) { $0 != .wezterm } == .terminal)
+        // Gone since, or nonsense.
+        #expect(TerminalApp.current(chosen: "umbra") { $0 != .umbra } == .wezterm && TerminalApp.current(chosen: "x") { _ in true } == .wezterm)
+    }
+
+    @Test func umbraListsWhatItWroteAndOnlyWhenInstalled() throws {
+        defer { Integrations.refresh() }
+        let model = try model()
+        var opened: [String?] = []
+        model.umbraFile = root.appending(path: "links.json")
+        model.openUmbra = { opened.append($0?.absoluteString) }
+        let repo = Repo(name: "a b", url: URL(filePath: "/tmp/a b & c+d", directoryHint: .isDirectory))
+        Integrations.pretend([])
+        #expect(!model.commands.contains { $0.name == "Umbra" } && !model.repoActionRows(repo).contains { $0.id == "open-umbra" })
+        Integrations.pretend([.umbra])
+        #expect(model.commands.contains { $0.name == "Umbra" })
+        model.enter(.umbra)
+        #expect(model.rows.map(\.title) == ["Open Umbra"])
+        try Data(#"""
+        {"version":1,"new":true,"devices":[{"name":"box","online":true,"link":"umbra://open?device=box"},{"name":"old","link":"umbra://open?device=old","x":1}],
+         "workspaces":[{"name":"Morning","detail":"3 tabs","link":"umbra://workspace?id=1"}]}
+        """#.utf8).write(to: model.umbraFile)
+        model.refresh()
+        #expect(model.rows.map(\.title) == ["Morning", "box", "old"] && model.rows.map(\.accessory) == [nil, "On", nil])
+        model.rows[1].action?()
+        model.rows[1].actions.first?.run()
+        try #require(model.repoActionRows(repo).first { $0.id == "open-umbra" }).action?()
+        #expect(opened.prefix(2) == ["umbra://open?device=box", "umbra://files?device=box"])
+        // From the main search, and when a focus session starts.
+        #expect(model.umbraRows(for: "morn").map(\.title) == ["Morning"] && model.umbraRows(for: "box").map(\.title) == ["box"])
+        #expect(model.umbraRows(for: "b").isEmpty && model.umbraRows(for: "zzz").isEmpty)
+        var behind: [String] = []
+        model.openUmbraBehind = { behind.append($0.absoluteString) }
+        model.openUmbraWorkspace(forFocus: "morning", setting: "")
+        model.openUmbraWorkspace(forFocus: "morning", setting: Umbra.fromLabel)
+        #expect(behind == ["umbra://workspace?id=1"])
+        #expect(opened.last??.hasPrefix("umbra://open?folder=/tmp/a%20b%20%26%20c%2Bd") == true)
+    }
+
     @Test func readsAQRCode() async throws {
         let filter = try #require(CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data("https://hop.test/1".utf8)]))
         let big = try #require(filter.outputImage).transformed(by: .init(scaleX: 12, y: 12))

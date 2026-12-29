@@ -12,10 +12,16 @@ the Mac's island, Ask Claude and the rest aren't in it.
   list is only kept in memory.
 - **Devices:** your own computers and phones on Tailscale. Send files (or drop them on the window) and what
   you copied, open an SSH session or its screen, and check the connection.
-- **homebase:** the apps it runs here; open, start, stop or restart one.
+- **homebase:** the apps it runs here; open, start, stop or restart one, read its log, and see when it was
+  last backed up.
+- **Commands** and **Snippets:** commands you run often, in your home folder with a click, and text to
+  copy, with `{date}`, `{time}`, `{isodate}` and `{clipboard}` filled in. Hop on your Mac can run the commands too. They're
+  kept in `~/.local/share/hop`, readable only by you; don't put passwords in them.
 - **Eclipse:** its open tabs and Spaces, to search, go to and close, and opening links in it. Only while
   Eclipse is open and shares them, which its own Settings can turn off.
-- **Alerts:** a notification when a service or homebase app fails, the disk is almost full, it runs hot, or
+- **Clipboard:** the last 50 texts you copied, once you turn it on. They're only in memory, until Hop quits, and
+  without what a password manager marks as private.
+- **Alerts:** a notification when a service, homebase app or backup fails, the disk is almost full, it runs hot, or
   it needs a restart. Once each, also with the window closed. One you stopped yourself isn't news.
 - **Updates:** how many are waiting, and how many of them are for security. Ubuntu's own updater installs them.
 - **Controls** and **Timer:** volume, Dark Mode, Night Light, Do Not Disturb, Keep Awake, power, and a
@@ -37,9 +43,10 @@ Custom Shortcuts. Turn it off in Hop before you remove Hop:
 
     sudo apt remove hop-launcher
 
-Hop asks GitHub once a day whether there's a newer one, and tells you. **Get It** downloads it and
-opens a terminal, where `apt` asks for your password. Settings can turn the asking off. A Hop that's
-already running changes to the new one the next time you open it. Containers need your account to
+Hop asks GitHub once a day whether there's a newer one, and tells you. **Get It…** then **Update** downloads it,
+Ubuntu's own window asks for your password to install it, and Hop starts again as the new one. Settings
+can turn the asking off. Installed any other way, a Hop that's already running changes to the new one
+within a minute or so, once its window is closed and no timer or command is going. Containers need your account to
 be allowed to use Docker.
 
 ## Sending files with Tailscale
@@ -70,10 +77,20 @@ With Hop open here too, **Send Clipboard** on that page brings over what you cop
 and anything else waits in a notification to be copied. Anything that can sign in over SSH can do
 the same: `echo hello | ssh mini hop receive`.
 
+**Send Files…** there, or dropping them on the island, puts files in Downloads here; that needs only SSH.
+**Shared Clipboard**, in the Mac's Settings ▸ Island, makes one clipboard of both while you're logged in to
+the desktop here. It runs `hop clipboard` over SSH, so Hop needs to be installed here but not open.
+Its **Commands** are the ones saved in Hop here: the Mac asks for one with `hop run` and its number, so
+it can't send a command of its own that way.
+
 ## Working on it
 
     cd linux && python3 -m unittest discover -s tests    # on any computer
     make deb                                             # on the Mac
+    make mini                                            # on the Mac: builds it and installs it on `ssh mini`
+    make mini test                                       # the same, then tests it there
+    make mini-test                                       # only tests what's there
+    make mini-try                                        # tests what's here, there, without installing it
     linux/check.sh pictures                              # on Ubuntu, once it's installed
 
 `check.sh` goes through the real window on a display that isn't there, and takes pictures. CI

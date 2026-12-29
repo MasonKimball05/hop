@@ -25,8 +25,11 @@ extension LauncherModel {
                 RowAction(title: "Open in \(ide.rawValue)", symbol: "chevron.left.forwardslash.chevron.right") { [unowned self] in
                     openWith(ide.rawValue, repo.url)
                 },
-                RowAction(title: "Open in \(terminalName)", symbol: "terminal") { [unowned self] in openTerminal(at: repo.url) },
+                RowAction(title: "Open in \(TerminalApp.current().name)", symbol: "terminal") { [unowned self] in openTerminal(at: repo.url) },
             ]
+            if Integrations.isOn(.umbra), TerminalApp.current() != .umbra {
+                actions.append(RowAction(title: "Open in Umbra", symbol: Self.umbraSymbol) { [unowned self] in goToUmbra(Umbra.link(folder: repo.url)) })
+            }
             if let web = repoStatus[repo.url]?.webURL {
                 actions.append(RowAction(title: "Open on GitHub", symbol: "globe") { [unowned self] in open(web) })
             }
@@ -50,9 +53,13 @@ extension LauncherModel {
                            actionName: "Open") { [unowned self] in openWith("Visual Studio Code", repo.url) })
         }
         out += [
-            Row(id: "open-term", title: "Open in \(terminalName)", subtitle: "A new window in the repo folder", icon: .symbol("terminal"),
+            Row(id: "open-term", title: "Open in \(TerminalApp.current().name)", subtitle: "In the repo folder", icon: .symbol("terminal"),
                 actionName: "Open") { [unowned self] in openTerminal(at: repo.url) },
         ]
+        if Integrations.isOn(.umbra), TerminalApp.current() != .umbra {
+            out.append(Row(id: "open-umbra", title: "Open in Umbra", subtitle: "A new tab in the repo folder", icon: .symbol(Self.umbraSymbol),
+                           actionName: "Open") { [unowned self] in goToUmbra(Umbra.link(folder: repo.url)) })
+        }
         if isInstalled("GitHub Desktop") {
             out.append(Row(id: "open-ghd", title: "Open in GitHub Desktop", icon: .symbol("arrow.triangle.branch"),
                            actionName: "Open") { [unowned self] in openWith("GitHub Desktop", repo.url) })
@@ -188,13 +195,6 @@ extension LauncherModel {
 
     private func isInstalled(_ appName: String) -> Bool { apps.contains { $0.name == appName } }
 
-    private static let wezterm = "/Applications/WezTerm.app/Contents/MacOS/wezterm"
-
-    /// The terminal "Open in …" uses: WezTerm when it's installed, else Terminal.
-    private var terminalName: String {
-        FileManager.default.isExecutableFile(atPath: Self.wezterm) ? "WezTerm" : "Terminal"
-    }
-
     private func openWith(_ appName: String, _ url: URL) {
         hide()
         guard let app = apps.first(where: { $0.name == appName })?.url else {
@@ -204,22 +204,12 @@ extension LauncherModel {
         NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// `wezterm start --cwd` opens a window in the running WezTerm, or starts it;
-    /// without WezTerm, Terminal opens the folder.
     private func openTerminal(at url: URL) {
         hide()
         Self.openTerminal(at: url)
     }
 
-    static func openTerminal(at url: URL) {
-        let wezterm = Self.wezterm
-        guard FileManager.default.isExecutableFile(atPath: wezterm) else {
-            NSWorkspace.shared.open([url], withApplicationAt: URL(filePath: "/System/Applications/Utilities/Terminal.app"),
-                                    configuration: NSWorkspace.OpenConfiguration())
-            return
-        }
-        Task { _ = try? await Shell.run(wezterm, ["start", "--cwd", url.path]) }
-    }
+    static func openTerminal(at url: URL) { TerminalApp.current().open(url) }
 
     // MARK: Ports
 

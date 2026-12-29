@@ -1,5 +1,6 @@
 import Foundation
 import HopCore
+import Network
 
 /// Asks your mini PC how it's doing over SSH, with this Mac's own key: while its page is open,
 /// and every few minutes if you want to hear when something's wrong. Hop never sees a password, and the address stays out of its log.
@@ -21,6 +22,13 @@ final class MiniPCWatcher {
     @ObservationIgnored private let ask: @Sendable (String) async -> (status: Int32, text: String)
     @ObservationIgnored var tells: () -> Bool = { MiniPCWatcher.tellsNews }
     @ObservationIgnored private let current: @MainActor () -> String?
+
+    /// Without a network of its own, the Mac can't say the mini PC is gone.
+    @ObservationIgnored lazy var isOnline: () -> Bool = {
+        let network = NWPathMonitor()
+        network.start(queue: .global(qos: .utility))
+        return { network.currentPath.status == .satisfied }
+    }()
 
     init(address: @escaping @MainActor () -> String? = { MiniPCWatcher.address },
          ask: @escaping @Sendable (String) async -> (status: Int32, text: String) = { await MiniPCWatcher.askOverSSH($0) }) {
@@ -46,10 +54,13 @@ final class MiniPCWatcher {
                 guard let self else { return }
                 // The page may just have.
                 if self.looked.map({ Date.now.timeIntervalSince($0) > 60 }) ?? true { await self.look() }
-                try? await Task.sleep(for: .seconds(300))
+                try? await Task.sleep(for: .seconds(self.log.isUnsure ? 60 : 300))
             }
         } : nil
     }
+
+    /// The Mac was asleep: its network takes a moment too.
+    func woke() { log.forgive() }
 
     func look() async {
         guard let address = current() else {
@@ -67,6 +78,8 @@ final class MiniPCWatcher {
         } else {
             // What it last said is still worth showing.
             trouble = MiniPC.trouble(answer.text)
+            // Only when nothing's there: a key it won't take is another matter.
+            if trouble != .unreachable || !isOnline() { log.forgive() } else if let gone = log.missed(), tells() { news([gone]) }
         }
     }
 
@@ -87,6 +100,47 @@ final class MiniPCWatcher {
         guard let arguments = MiniPC.arguments(sendingTo: address) else { return "Check your mini PC\u{2019}s address in Settings" }
         let answer = await Shell.output("/usr/bin/ssh", arguments, withErrors: true, input: data, timeout: 20)
         return MiniPC.sendingTrouble(status: answer.status, answer.text)
+    }
+
+    /// Puts files in Downloads there, one after another. What went wrong, or nil.
+    nonisolated static func send(_ files: [URL], to address: String) async -> String? {
+        for file in files {
+            let name = file.lastPathComponent, facts = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard facts?.isRegularFile == true, let size = facts?.fileSize else { return "Only files can be sent, and \(name) isn\u{2019}t one" }
+            guard let arguments = MiniPC.arguments(sendingFile: name, size: size, to: address) else { return "\(name) has a name it can\u{2019}t take" }
+            let answer = await Shell.output("/usr/bin/ssh", arguments, withErrors: true, inputFile: file, timeout: 4 * 3600)
+            guard answer.status == 0, answer.text.contains("@@took") else {
+                return "Couldn\u{2019}t send \(name): " + (answer.text.split(whereSeparator: \.isNewline).last.map { String($0.prefix(120)) } ?? "it didn\u{2019}t say why")
+            }
+        }
+        return nil
+    }
+
+    /// Sends them and says how it went, from a drop on the island or its button.
+    static func sendAndSay(_ files: [URL]) {
+        guard let address, !files.isEmpty else { return }
+        let what = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
+        Toast.show("Sending \(what)\u{2026}", symbol: "paperplane")
+        Task {
+            let problem = await send(files, to: address)
+            Toast.show(problem ?? "\(what) is in Downloads on your mini PC", symbol: problem == nil ? "checkmark.circle.fill" : "exclamationmark.triangle")
+        }
+    }
+
+    /// What one of homebase's apps has said lately, or why not.
+    nonisolated static func log(of app: String, on address: String) async -> (text: String, isDone: Bool) {
+        guard let arguments = MiniPC.arguments(logOf: app, on: address) else { return ("Hop can\u{2019}t ask about one with that name", false) }
+        let answer = await Shell.output("/usr/bin/ssh", arguments, timeout: 25)
+        guard answer.status == 0, let text = MiniPC.log(answer.text) else { return ("homebase didn\u{2019}t answer", false) }
+        return (text.isEmpty ? "It hasn\u{2019}t said anything since homebase started" : text, true)
+    }
+
+    /// Runs a command you saved there, and gives what it said.
+    nonisolated static func run(_ command: MiniPC.Command, on address: String) async -> (text: String, isDone: Bool) {
+        guard let arguments = MiniPC.arguments(running: command.id, savedOn: address) else { return ("Hop can\u{2019}t run that one", false) }
+        let answer = await Shell.output("/usr/bin/ssh", arguments, withErrors: true, timeout: 620)
+        let text = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text.isEmpty ? answer.status == 0 ? "It said nothing" : "It didn\u{2019}t work, and didn\u{2019}t say why" : String(text.suffix(100_000)), answer.status == 0)
     }
 
     nonisolated static func askOverSSH(_ address: String) async -> (status: Int32, text: String) {

@@ -56,6 +56,97 @@ final class DisplayControl {
         inFocus = defaults.string(forKey: Self.focusKey).flatMap(DisplayLevels.Name.init)
     }
 
+    // MARK: Sizes and inputs
+
+    struct Sizes: Equatable { var now: DisplayMode; let all: [DisplayMode] }
+    struct Inputs: Equatable { var now: UInt8?; let all: [UInt8] }
+    private(set) var sizes: [UInt32: Sizes] = [:]
+    /// By `Light.key`: asking takes a while, and a monitor's don't change.
+    private(set) var inputs: [String: Inputs] = [:]
+
+    /// A new size, until you say it's fine: then it stays, or else it goes back.
+    struct Trial: Equatable { let display: UInt32, new: DisplayMode, old: DisplayMode }
+    private(set) var trial: Trial?
+    @ObservationIgnored private var goingBack: Task<Void, Never>?
+    @ObservationIgnored var trialLength = 15.0
+    /// Shows what asks, or with nil puts it away.
+    @ObservationIgnored var asks: (Trial?) -> Void = { _ in }
+
+    @ObservationIgnored private var isAsking = false
+
+    private func lookForMore() async {
+        // One at a time: monitors are slow, and the sliders use the same cable.
+        guard !isAsking else { return }
+        isAsking = true
+        defer { isAsking = false }
+        var found: [UInt32: Sizes] = [:]
+        for light in lights where light.isDisplay {
+            guard case .display(let id) = light.id else { continue }
+            if let modes = await hardware.modes(id) { found[id] = Sizes(now: modes.now, all: modes.all) }
+        }
+        if found != sizes { sizes = found }
+        // Only for its page, not for the brightness keys.
+        guard isWatching else { return }
+        for light in lights where light.kind == .monitor && light.value != nil && inputs[light.key] == nil {
+            guard case .display(let id) = light.id else { continue }
+            let (now, all) = await hardware.inputs(id)
+            // Unplugged meanwhile, it's asked again when it's back.
+            if !Task.isCancelled, hardware.online().contains(id) { inputs[light.key] = Inputs(now: now, all: all) }
+        }
+    }
+
+    func use(_ mode: DisplayMode, on display: UInt32) async {
+        guard trial == nil, let old = sizes[display]?.now, old != mode else { return }
+        let new = Trial(display: display, new: mode, old: old)
+        trial = new
+        guard await hardware.use(mode, display, false) else {
+            trial = nil
+            return Toast.show("That size didn\u{2019}t work", symbol: "exclamationmark.triangle")
+        }
+        sizes[display]?.now = mode
+        // First, so nothing about showing it can get in the way of going back.
+        goingBack = Task { [weak self, trialLength] in
+            try? await Task.sleep(for: .seconds(trialLength))
+            if !Task.isCancelled { await self?.goBack() }
+        }
+        asks(new)
+    }
+
+    func keep() async {
+        guard let done = trial else { return }
+        goingBack?.cancel()
+        trial = nil
+        asks(nil)
+        if await !hardware.use(done.new, done.display, true) { Toast.show("macOS didn\u{2019}t keep that size", symbol: "exclamationmark.triangle") }
+    }
+
+    func goBack() async {
+        guard let done = trial else { return }
+        goingBack?.cancel()
+        trial = nil
+        asks(nil)
+        if await hardware.use(done.old, done.display, true) { sizes[done.display]?.now = done.old }
+    }
+
+    func show(_ input: UInt8, on light: Light) async {
+        guard case .display(let id) = light.id else { return }
+        if await hardware.show(input, id) { inputs[light.key]?.now = input } else { Toast.show("\(light.name) didn\u{2019}t switch", symbol: "exclamationmark.triangle") }
+    }
+
+    // MARK: The brightness keys
+
+    /// So the keys know which monitors there are, with the page closed too.
+    func getReady(again: Bool = false) async { if again, !isWatching { await look(hardware.online()) } else { await lookIfClosed() } }
+
+    /// Whether `display` is a monitor Hop can change; the built-in display's keys are macOS's.
+    func step(_ display: UInt32, by step: Double) -> Light? {
+        guard let light = lights.first(where: { $0.id == .display(display) }), light.kind == .monitor, let value = light.value else { return nil }
+        // To the next step, as macOS's own keys go, wherever the slider was left.
+        let count = 1 / abs(step), next = step > 0 ? (value * count + 0.01).rounded(.down) + 1 : (value * count - 0.01).rounded(.up) - 1
+        set(light.id, to: next / count)
+        return lights.first { $0.id == light.id }
+    }
+
     /// How many sliders its page has.
     var rows: Int { lights.count + (together == nil ? 0 : 1) }
 
@@ -96,6 +187,8 @@ final class DisplayControl {
         guard !Task.isCancelled else { return }
         hasLooked = true
         show(all)
+        // Its page is there already, and asking a monitor more is slow.
+        Task { await lookForMore() }
     }
 
     private func show(_ new: [Light]) {
@@ -306,8 +399,39 @@ struct IslandDisplays: View {
     }
 
     private func row(_ light: Light) -> some View {
-        IslandLight(name: light.name, symbol: light.kind.symbol, value: light.value, note: light.note) { displays.set(light.id, to: $0) }
-            .contextMenu {
+        IslandLight(name: light.name, symbol: light.kind.symbol, value: light.value, note: light.note, more: hasMore(light) ? AnyView(more(light)) : nil) { displays.set(light.id, to: $0) }
+            .contextMenu { more(light) }
+    }
+
+    private func hasMore(_ light: Light) -> Bool {
+        guard light.isDisplay, case .display(let id) = light.id else { return false }
+        return light.contrast != nil || displays.sizes[id].map { $0.all.count > 1 } ?? false || !(displays.inputs[light.key]?.all.isEmpty ?? true)
+    }
+
+    @ViewBuilder private func more(_ light: Light) -> some View {
+        if light.isDisplay, case .display(let id) = light.id {
+            if let sizes = displays.sizes[id] {
+                Menu("Resolution: \(sizes.now.size)") {
+                    ForEach(DisplayMode.sizes(sizes.all, near: sizes.now.rate), id: \.self) { mode in
+                        Toggle(mode.size, isOn: Binding(get: { (mode.width, mode.height) == (sizes.now.width, sizes.now.height) }, set: { _ in Task { await displays.use(mode, on: id) } }))
+                    }
+                }
+                let rates = DisplayMode.rates(sizes.all, for: sizes.now)
+                if rates.count > 1 {
+                    Menu("Refresh Rate: \(sizes.now.speed)") {
+                        ForEach(rates, id: \.self) { mode in
+                            Toggle(mode.speed, isOn: Binding(get: { mode == sizes.now }, set: { _ in Task { await displays.use(mode, on: id) } }))
+                        }
+                    }
+                }
+            }
+            if let inputs = displays.inputs[light.key], !inputs.all.isEmpty {
+                Menu("Switch Input") {
+                    ForEach(inputs.all, id: \.self) { input in
+                        Toggle(DDC.name(ofInput: input) ?? "", isOn: Binding(get: { input == inputs.now }, set: { _ in ask(input, light) }))
+                    }
+                }
+            }
                 if let contrast = light.contrast, case .display(let id) = light.id {
                     Menu("Contrast: \(Int((contrast * 100).rounded()))%") {
                         ForEach(Array(stride(from: 100, through: 0, by: -10)), id: \.self) { percent in
@@ -315,7 +439,19 @@ struct IslandDisplays: View {
                         }
                     }
                 }
-            }
+        }
+    }
+
+    /// It takes this Mac's picture off the monitor, and only the monitor can bring it back.
+    private func ask(_ input: UInt8, _ light: Light) {
+        guard input != displays.inputs[light.key]?.now, let name = DDC.name(ofInput: input) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Switch \(light.name) to \(name)?"
+        alert.informativeText = "It stops showing this Mac. To come back, use the monitor\u{2019}s own buttons."
+        alert.addButton(withTitle: "Switch")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { Task { await displays.show(input, on: light) } }
     }
 
     private func chip(_ title: String, isOn: Bool, act: @escaping () -> Void) -> some View {
@@ -360,6 +496,8 @@ private struct IslandLight: View {
     let symbol: String
     let value: Double?
     var note: String?
+    /// What its menu has, for a display.
+    var more: AnyView?
     let set: (Double) -> Void
     @Environment(\.theme) private var theme
 
@@ -375,6 +513,11 @@ private struct IslandLight: View {
                     Text(note ?? percent ?? "").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
                 }
                 if let value { slider(value) }
+            }
+            if let more {
+                Menu { more } label: { Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).frame(width: 22, height: 22).contentShape(.rect) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(.secondary).fixedSize()
+                    .help("Resolution and More").accessibilityLabel("Resolution and More")
             }
         }
         .padding(.horizontal, 14)
