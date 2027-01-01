@@ -16,6 +16,12 @@ extension GitHubActivity {
             return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) } } ? name : nil
         }
 
+        /// The same thing, whichever runs of it these are.
+        public func isSame(as other: Subject) -> Bool {
+            if case .workflows(let repo, let names, _) = self, case .workflows(repo, let others, _) = other { return !Set(names).isDisjoint(with: others) }
+            return self == other
+        }
+
         /// For saying what was done: "app #7", "CI on app", "app 1.5.0"
         public var name: String {
             switch self {

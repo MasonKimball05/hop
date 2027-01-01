@@ -1,7 +1,8 @@
 import Foundation
 
 /// Umbra, the terminal app. Hop opens folders in it, and lists the devices and workspaces it
-/// writes to links.json; that's the only file of Umbra's it reads. No link runs a command.
+/// writes to links.json. UmbraNews.swift has the two other files of Umbra's it reads. No link
+/// runs a command.
 public enum Umbra {
     public static let bundleIDs = ["com.masonkimball.Umbra"]
     public static let defaultFile = URL.applicationSupportDirectory.appending(path: "Umbra/links.json")
@@ -21,8 +22,13 @@ public enum Umbra {
         public let name: String, detail: String, link: URL
     }
 
+    /// Only its name: what it says stays in Umbra, which shows it to copy or run.
+    public struct Snippet: Equatable, Sendable {
+        public let name: String, link: URL
+    }
+
     public struct Links: Equatable, Sendable {
-        public var devices: [Device] = [], workspaces: [Workspace] = []
+        public var devices: [Device] = [], workspaces: [Workspace] = [], snippets: [Snippet] = []
         public init() {}
 
         /// The one at an SSH address, by either of its names: "me@mini" and "mini.local" are both "mini".
@@ -45,31 +51,33 @@ public enum Umbra {
         }
     }
 
+    struct Lenient<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: any Decoder) { value = try? Value(from: decoder) }
+    }
+
     /// One that can't be read is left out by itself; nil when it isn't Umbra's list at all.
     public static func links(from data: Data) -> Links? {
-        struct Lenient<Value: Decodable>: Decodable {
-            let value: Value?
-            init(from decoder: any Decoder) { value = try? Value(from: decoder) }
-        }
         struct Item: Decodable { let name: String, link: String, online: Bool?, detail: String? }
-        struct File: Decodable { let version: Int, devices: [Lenient<Item>]?, workspaces: [Lenient<Item>]? }
+        struct File: Decodable { let version: Int, devices: [Lenient<Item>]?, workspaces: [Lenient<Item>]?, snippets: [Lenient<Item>]? }
         guard data.count < 1_000_000, let file = try? JSONDecoder().decode(File.self, from: data), file.version == 1 else { return nil }
-        func each<T>(_ items: [Lenient<Item>]?, _ make: (Item, URL) -> T) -> [T] {
+        func each<T>(_ items: [Lenient<Item>]?, _ kinds: Set<String> = ["open", "files", "web", "workspace"], _ make: (Item, URL) -> T) -> [T] {
             var seen: Set<URL> = []
             return (items ?? []).compactMap(\.value).compactMap { item in
-                guard !item.name.isEmpty, let url = URL(string: item.link), isOne(url), seen.insert(url).inserted else { return nil }
+                guard !item.name.isEmpty, let url = url(item.link, kinds), seen.insert(url).inserted else { return nil }
                 return make(item, url)
             }
         }
         var links = Links()
         links.devices = each(file.devices) { Device(name: $0.name, isOnline: $0.online, link: $1) }
         links.workspaces = each(file.workspaces) { Workspace(name: $0.name, detail: $0.detail ?? "", link: $1) }
+        links.snippets = each(file.snippets, ["snippet"]) { Snippet(name: $0.name, link: $1) }
         return links
     }
 
     /// Only the links Umbra said it has: a file mustn't have Hop open anything else.
-    static func isOne(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "umbra" && ["open", "files", "web", "workspace"].contains(url.host() ?? "")
+    static func url(_ text: String, _ kinds: Set<String>) -> URL? {
+        URL(string: text).flatMap { $0.scheme?.lowercased() == "umbra" && kinds.contains($0.host() ?? "") ? $0 : nil }
     }
 
     /// A tab in that folder.

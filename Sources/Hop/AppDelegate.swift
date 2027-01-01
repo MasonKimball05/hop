@@ -34,9 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let shelf = ShelfStore(folder: ConfigFile.folder)
     private let claudeCode = ClaudeWatcher()
     private let github = GitHubWatcher()
+    private let teller = ClaudeTeller()
     private let notifications = NotificationWatcher()
     private let batteryWatcher = BatteryWatcher()
     private let miniPC = MiniPCWatcher()
+    private let umbra = UmbraWatcher()
+    /// The Claude Code sessions the island said need you, until they're working again.
+    private var saidWaiting: Set<String> = []
     private let media = MediaController()
     /// Downloads and conversions that failed, so each is said once.
     private var failed: Set<UUID> = []
@@ -310,16 +314,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         claudeCode.changed = { [weak self] in
             guard let self else { return }
             self.notifications.follow(self.claudeCode.sessions)
+            self.saidWaiting.formIntersection(self.claudeCode.sessions.filter { $0.state == .waiting }.map(\.id))
             self.syncIsland()
         }
         claudeCode.news = { [weak self] session in
             let name = "\u{201C}\(session.title.prefix(50))\u{201D}"
             self?.notifications.add(.claudeCode, session.state == .waiting ? "\(name) needs you" : "\(name) finished", body: session.folder,
                                     about: .session(id: session.id, needsYou: session.state == .waiting, folder: session.location), thread: session.id) { ClaudeWatcher.show(session) }
+            guard let self else { return }
+            // Umbra may have said so already. This one knows more, so it's the one that's kept.
+            if let said = self.umbra.justShown(ClaudeWatcher.umbraTab(of: session)) { return self.notifications.settle(terminals: [said]) }
             // You can see that for yourself with its app in front.
-            guard let self, self.island.panel != nil, !ClaudeWatcher.isInFront(session) else { return }
-            self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
-                            action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+            guard self.island.panel != nil, !ClaudeWatcher.isInFront(session) else { return }
+            let isSaid = self.island.say(session.state == .waiting ? "\(name) needs you" : "\(name) finished", symbol: ClaudeMark.standIn,
+                                         action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+            if isSaid, session.state == .waiting { self.saidWaiting.insert(session.id) }
+        }
+        umbra.show = { [weak self] alert in
+            // Claude Code can take a while to tell Umbra what Hop has said already.
+            if let self, alert.kind == .needs, self.claudeCode.sessions.contains(where: { self.saidWaiting.contains($0.id) && ClaudeWatcher.umbraTab(of: $0)?.link == alert.link }) { return true }
+            let symbol = switch alert.kind { case .finished: "checkmark.circle.fill"; case .failed: "xmark.circle.fill"; case .needs: LauncherModel.umbraSymbol }
+            guard let self, self.island.say(alert.text, symbol: symbol,
+                                              action: .init(title: "Show", symbol: "arrow.up.forward") { LauncherModel.openInUmbra(alert.link) }, id: alert.id) else { return false }
+            VoiceOver.announce(alert.text)
+            self.notifications.add(.umbra, alert.text, about: .terminal(id: alert.id), thread: alert.link.absoluteString) { LauncherModel.openInUmbra(alert.link) }
+            return true
+        }
+        umbra.gone = { [weak self] ids in
+            self?.island.take(ids)
+            self?.notifications.settle(terminals: ids)
         }
         model.downloads.play = { MediaPlayerApp.play($0) }
         model.downloads.send = { [weak self] in try await self?.model.addToLibrary($0) }
@@ -365,6 +388,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if news.count > 1 { _ = self?.island.toggle(.github) } else { NSWorkspace.shared.open(first.url) }
             })
         }
+        teller.activity = { [weak self] in self.flatMap { $0.github.hasFailed ? nil : $0.github.activity } }
+        github.everyNews = { [weak self] news in Task { await self?.teller.take(news) } }
+        teller.said = { [weak self] said in
+            guard let self, self.island.panel != nil else { return }
+            switch said {
+            case .sent(let session, let count):
+                Toast.show("Told \u{201C}\(session.title.prefix(40))\u{201D} \(count > 1 ? "\(count) things" : "the news") from GitHub", symbol: "paperplane.fill",
+                           action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+            case .waits(let session, let usage):
+                let name = "\u{201C}\(session.title.prefix(40))\u{201D}"
+                Toast.show(usage.map { "\(name) hears from GitHub when your Claude plan has room (\($0.words))" } ?? "\(name) hasn\u{2019}t been told: Hop can\u{2019}t see how much of your Claude plan is used", symbol: "hourglass",
+                           action: .init(title: "Show", symbol: "arrow.up.forward") { ClaudeWatcher.show(session) })
+            }
+        }
         batteryWatcher.isLow = { [weak self] percent in
             self?.notifications.add(.battery, "\(percent)% battery left", thread: "low") { [weak self] in _ = self?.island.toggle(.battery) }
             Toast.show("\(percent)% battery left", symbol: "battery.25percent",
@@ -392,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         media.update(MediaController.isOn && island.panel != nil)
         batteryWatcher.update(BatteryWatcher.isOn && island.panel != nil)
         miniPC.update(MiniPCWatcher.tellsNews && island.panel != nil)
+        umbra.update(island.panel != nil)
         ClipboardShare.shared.update(UserDefaults.standard.bool(forKey: ClipboardShare.key) ? MiniPCWatcher.address : nil)
         brightnessKeys.update(BrightnessKeys.isOn)
         if BrightnessKeys.isOn { Task { await displays.getReady() } }
@@ -963,6 +1001,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Eclipse, opened after the session started, is told of it too.
     @objc private func appOpened(_ note: Notification) {
+        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.bundleIdentifier.map(Umbra.bundleIDs.contains) == true {
+            Integrations.refresh()
+            Task {
+                // The first time, it makes its folder as it opens.
+                try? await Task.sleep(for: .seconds(3))
+                umbra.update(island.panel != nil)
+            }
+        }
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.bundleIdentifier.map(Eclipse.bundleIDs.contains) == true,
               Integrations.isOn(.eclipse), EclipseControl.blocksSites else { return }
         focus.eclipseOpened()

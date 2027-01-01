@@ -11,6 +11,8 @@ final class IslandModel {
         var symbol: String
         var choices: [FocusNextPanel.Choice] = []
         var asks = false
+        /// Whose it is, for taking it down.
+        var id: String?
 
         /// The room it needs under the camera. A long one gets more lines.
         var size: CGSize {

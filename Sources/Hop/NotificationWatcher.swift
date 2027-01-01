@@ -66,6 +66,9 @@ final class NotificationWatcher {
         if log.settle(waiting: Set(sessions.filter { $0.state == .waiting }.map(\.id))) { tidy() }
     }
 
+    /// You've looked at these terminals in Umbra.
+    func settle(terminals ids: Set<String>) { if log.settle(terminals: ids) { tidy() } }
+
     func update(_ isOn: Bool) {
         guard isOn != isWatching else { return }
         isWatching = isOn

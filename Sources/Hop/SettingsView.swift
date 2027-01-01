@@ -547,6 +547,7 @@ struct SettingsView: View {
                             ForEach(names, id: \.self) { Text($0).tag($0) }
                         }
                         Text("Adds the workspace\u{2019}s tabs to the ones open in Umbra, each time a session starts.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("For its alerts on the island and its snippets in Hop\u{2019}s search, turn on Show Alerts in Hop and List Snippets in Hop in Umbra\u{2019}s Settings.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     .onAppear { umbraWorkspaces = LauncherModel.umbraLinks()?.workspaces.map(\.name) ?? [] }
                 }

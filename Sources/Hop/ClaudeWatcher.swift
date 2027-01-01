@@ -55,6 +55,7 @@ final class ClaudeWatcher {
 
     /// Brings the app it's in forward: Claude, at that session, or a terminal or an editor.
     static func show(_ session: ClaudeSession) {
+        if let tab = umbraTab(of: session) { return LauncherModel.openInUmbra(tab.link) }
         let app = app(running: session.process)
         guard let link = session.link, let claude = app?.bundleURL else { app?.activate(); return }
         NSWorkspace.shared.open([link], withApplicationAt: claude, configuration: NSWorkspace.OpenConfiguration()) { _, error in
@@ -67,15 +68,27 @@ final class ClaudeWatcher {
         app(running: session.process).map { $0 == NSWorkspace.shared.frontmostApplication } ?? false
     }
 
+    /// The tab it's in, when that's in Umbra on this Mac.
+    static func umbraTab(of session: ClaudeSession, folder: URL = Umbra.defaultFile.deletingLastPathComponent()) -> Umbra.Tab? {
+        guard Integrations.isOn(.umbra), app(running: session.process)?.bundleIdentifier.map(Umbra.bundleIDs.contains) == true,
+              let written = (try? Data(contentsOf: folder.appending(path: Umbra.tabsFile))).flatMap(Umbra.tabs) else { return nil }
+        return Umbra.tab(of: line(from: session.process), in: written)
+    }
+
     /// The app at the top of what started this process.
     private static func app(running process: Int32) -> NSRunningApplication? {
-        var process = process
-        for _ in 0..<12 where process > 1 {
-            if let app = NSRunningApplication(processIdentifier: process), app.activationPolicy == .regular { return app }
+        line(from: process).lazy.compactMap(NSRunningApplication.init).first { $0.activationPolicy == .regular }
+    }
+
+    /// This process, what started it, what started that, and so on.
+    static func line(from process: Int32) -> [Int32] {
+        var line: [Int32] = [], process = process
+        while line.count < 12, process > 1 {
+            line.append(process)
             var info = proc_bsdinfo()
-            guard proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
+            guard proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { break }
             process = Int32(info.pbi_ppid)
         }
-        return nil
+        return line
     }
 }

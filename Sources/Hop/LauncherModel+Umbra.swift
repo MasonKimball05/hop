@@ -1,14 +1,14 @@
 import AppKit
 import HopCore
 
-/// The Umbra page: its devices and workspaces, each opened there.
+/// The Umbra page: its devices, workspaces and snippets, each opened there.
 extension LauncherModel {
     static let umbraSymbol = "apple.terminal"
 
     func umbraRows() -> [Row] {
         let filter = query.trimmingCharacters(in: .whitespaces)
         loadUmbra()
-        guard let links = umbra, !links.devices.isEmpty || !links.workspaces.isEmpty else {
+        guard let links = umbra, !links.devices.isEmpty || !links.workspaces.isEmpty || !links.snippets.isEmpty else {
             return [Row(id: "umbra-open", title: "Open Umbra", subtitle: "Its devices and workspaces show here once it lists some",
                         icon: .symbol(Self.umbraSymbol, .systemIndigo), actionName: "Open") { [unowned self] in goToUmbra(nil) }]
         }
@@ -19,7 +19,10 @@ extension LauncherModel {
         let devices = links.devices.filter { shown($0.name) }.enumerated().map { index, one in
             deviceRow(one, section: index == 0 ? "Devices" : nil)
         }
-        return workspaces + devices
+        let snippets = links.snippets.filter { shown($0.name) }.enumerated().map { index, one in
+            snippetRow(one, section: index == 0 ? "Snippets" : nil)
+        }
+        return workspaces + devices + snippets
     }
 
     private func workspaceRow(_ one: Umbra.Workspace, section: String? = nil, from: String = "") -> Row {
@@ -33,6 +36,11 @@ extension LauncherModel {
             actions: [RowAction(title: "Show Its Files in Umbra", symbol: "folder") { [unowned self] in goToUmbra(one.files) }], section: section)
     }
 
+    private func snippetRow(_ one: Umbra.Snippet, section: String? = nil) -> Row {
+        Row(id: "umbra:" + one.link.absoluteString, title: one.name, subtitle: "Umbra snippet, to copy or run there", icon: .symbol("text.page", .systemIndigo),
+            actionName: "Show in Umbra", action: { [unowned self] in goToUmbra(one.link) }, section: section)
+    }
+
     /// For the main search: a few whose names match, once there's enough typed to mean one.
     func umbraRows(for text: String) -> [Row] {
         guard text.count > 1, let umbra else { return [] }
@@ -40,6 +48,7 @@ extension LauncherModel {
             all.compactMap { one in FuzzyMatcher.score(text, in: name(one)).map { (one, $0) } }.sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
         }
         return best(umbra.workspaces, \.name).map { workspaceRow($0, from: $0.detail.isEmpty ? "Umbra workspace" : "Umbra workspace \u{00B7} ") } + best(umbra.devices, \.name).map { deviceRow($0) }
+            + best(umbra.snippets, \.name).map { snippetRow($0) }
     }
 
     func loadUmbra() { umbra = Self.umbraLinks(umbraFile) }

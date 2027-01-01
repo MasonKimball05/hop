@@ -8,9 +8,15 @@ public enum ClaudeCLI {
     /// native installer. A GUI app doesn't get the shell's PATH, so it looks itself.
     public static func locate(override: String? = nil, home: String = NSHomeDirectory(),
                               isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> URL? {
+        all(override: override, home: home, isExecutable: isExecutable).first
+    }
+
+    /// Every copy there is: one can be much older than another.
+    public static func all(override: String? = nil, home: String = NSHomeDirectory(),
+                           isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> [URL] {
         let candidates = [override, "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
                           home + "/.local/bin/claude", home + "/.claude/local/claude"]
-        return candidates.compactMap { $0 }.first { !$0.isEmpty && isExecutable($0) }.map { URL(filePath: $0) }
+        return candidates.compactMap { $0 }.filter { !$0.isEmpty && isExecutable($0) }.map { URL(filePath: $0) }
     }
 
     /// The environment to run the CLI in. A Claude Code session's variables (if Hop was
@@ -68,6 +74,9 @@ public enum ClaudeCLI {
     /// - Auto-memory: Hop keeps the conversation itself, and "remember this" would make
     ///   Claude stop to try saving a memory file first.
     /// - Hooks and the advisor model: set up for coding, they'd add waiting and usage.
+    /// Has it print its /usage, with how much of your plan is used, and end. Nothing is asked of Claude.
+    public static let usageArguments = ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config", "--settings", settings, "--no-session-persistence"]
+
     static let settings = #"{"autoMemoryEnabled":false,"disableAllHooks":true,"advisorModel":""}"#
 
     /// For Retry: a second answer to the question before. The screenshot that went with it

@@ -131,6 +131,12 @@ unexpectedly, it offers to report that the next time it opens.
     until something changes (only in Hop). Right-click a row to re-run
     its failed checks (GitHub Actions only) or mark GitHub's notifications about it as read;
     those are the only two things Hop changes there, and it can't merge or comment. Settings ▸ Island turns it off.
+    **Tell Claude Code how checks and releases went** (off at first) also sends the news to the Claude
+    Code session in that repo, on that branch if there's one, once it's at rest. Each kind has a limit:
+    past that much of your Claude plan, 5-hour or weekly, it waits for room or is skipped. If Hop can't
+    tell how much is used, it holds everything. The message has the kind, the repo and a link, never a title, and says it's no permission
+    to push or publish. Turning it on adds a hook to `~/.claude/settings.json` (and may reorder that
+    file); turning it off takes it out. How much is used comes from Claude Code's own `/usage`.
   - **Notifications** (the bell at the top of the open island): the last two days of them, newest first. Other apps' are noticed as
     their banners come up (with Accessibility; ones that arrive silently, as in a Focus, aren't
     seen), and Hop's own are kept as it sends them: Claude Code sessions that finish or need you,
@@ -307,6 +313,10 @@ unexpectedly, it offers to report that the next time it opens.
     Umbra** too. When Umbra lists your mini PC, the Mini PC page opens homebase's apps in your browser
     through it, and with Umbra as your terminal, the SSH session too. Settings ▸ Integrations can have
     focus sessions open a workspace.
+    Umbra's own alerts show on the island, and its snippets by name in the search, each once it's
+    turned on in Umbra's Settings; a Claude Code session in Umbra opens at its tab. Hop reads three
+    files Umbra writes for it (`links.json`, `tabs-open.json`, `alerts.json`) and writes one,
+    `alerts-shown.json`, with the ids of the alerts it showed.
   - **Daybook** ([my calendar app](https://github.com/MasonKimball05/Daybook)) shows today's
     events, tasks due and countdowns; Return on a task checks it off. With nothing typed,
     the next event is at the top. Type `task call mom friday 3pm`, `event coffee thu 2pm`,

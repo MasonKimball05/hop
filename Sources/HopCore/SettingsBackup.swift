@@ -56,6 +56,8 @@ public struct SettingsBackup: Codable, Equatable, Sendable {
         "island.miniPC",
         // Nor may one send what you copy to another computer.
         "clipboard.shared",
+        // Nor change Claude Code's settings and use up your plan.
+        "claudeNews.on",
     ]
     static let excludedPrefixes = ["NS", "Apple", "com.apple.", "WebKit", "MSApp"]
 
